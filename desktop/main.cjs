@@ -1,13 +1,16 @@
 "use strict";
 
 // keybr desktop: runs the ad-free keybr server locally and shows it in a window.
-// Works fully offline: every request that does not go to the local server is blocked.
+// Works fully offline: every request from the app window that does not go to
+// the local server is blocked. The optional keybr.com account link (online.cjs)
+// uses its own separate session.
 
-const { app, BrowserWindow, Menu, dialog, shell, session } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
+const online = require("./online.cjs");
 
 // Fixed ports, so that the page origin (and therefore locally stored
 // settings and typing history) stays the same between launches.
@@ -138,6 +141,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, "preload.cjs"),
     },
   });
   mainWindow.loadURL(
@@ -187,7 +191,24 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function setupIpc() {
+  // Only the local keybr page in the app window may use these.
+  const handle = (channel, fn) => {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!String(event.senderFrame?.url ?? "").startsWith(`${ORIGIN}/`)) {
+        throw new Error("Not allowed");
+      }
+      return fn(...args);
+    });
+  };
+  handle("keybr:online-status", () => online.status());
+  handle("keybr:sign-in", (url) => online.signIn(mainWindow, url));
+  handle("keybr:sign-out", () => online.signOut());
+  handle("keybr:import", () => online.importFromOnline(ORIGIN));
+}
+
 async function main() {
+  setupIpc();
   buildMenu();
   blockNetwork();
   createWindow();

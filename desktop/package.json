@@ -27,6 +27,8 @@
     },
     "files": [
       "main.cjs",
+      "online.cjs",
+      "preload.cjs",
       "resources/icon.png",
       "package.json"
     ],

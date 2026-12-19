@@ -5,10 +5,15 @@ import {
 } from "@keybr/pages-shared";
 import { AccountSection } from "./AccountSection.tsx";
 import { useAccountActions, useSignInActions } from "./actions.ts";
+import { DesktopAccountPage, getDesktopBridge } from "./DesktopAccountPage.tsx";
 import { SignInSection } from "./SignInSection.tsx";
 
 export function AccountPage() {
   const { user, publicUser } = usePageData();
+  if (getDesktopBridge() != null) {
+    // Desktop app: a local account, optionally linked to keybr.com.
+    return <DesktopAccountPage bridge={getDesktopBridge()} />;
+  }
   if (user != null) {
     return <AccountSectionWithActions user={user} publicUser={publicUser} />;
   } else {
