@@ -52,6 +52,29 @@ function serverRoot() {
     : path.join(__dirname, "..", "root");
 }
 
+// The executable that runs the server as plain Node. On macOS this is the
+// bundle's helper app (e.g. "keybr Helper"), which macOS keeps out of the
+// Dock; the main executable would give the server and each of its worker
+// processes a Dock icon of their own.
+function nodeExecutable() {
+  if (process.platform === "darwin") {
+    const name = path.basename(process.execPath);
+    const helper = path.join(
+      path.dirname(process.execPath),
+      "..",
+      "Frameworks",
+      `${name} Helper.app`,
+      "Contents",
+      "MacOS",
+      `${name} Helper`,
+    );
+    if (fs.existsSync(helper)) {
+      return helper;
+    }
+  }
+  return process.execPath;
+}
+
 function startServer() {
   const dataDir = path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataDir, { recursive: true });
@@ -70,6 +93,9 @@ function startServer() {
     DATA_DIR: dataDir,
     DATABASE_CLIENT: "sqlite",
     DATABASE_FILENAME: path.join(dataDir, "database.sqlite"),
+    // Loopback only: not reachable from the network, and Windows Firewall
+    // does not ask for (admin) permission to allow it.
+    SERVER_HOST: "127.0.0.1",
     SERVER_PORT: String(PORT),
     SERVER_PORT_WS: String(PORT_WS),
     MAIL_DOMAIN: "localhost",
@@ -77,7 +103,7 @@ function startServer() {
     MAIL_FROM_ADDRESS: "user@localhost",
     MAIL_FROM_NAME: "keybr",
   };
-  server = spawn(process.execPath, [path.join(serverRoot(), "index.js")], {
+  server = spawn(nodeExecutable(), [path.join(serverRoot(), "index.js")], {
     cwd: dataDir, // keep the server from picking up a stray .env file
     env,
     stdio: ["ignore", log, log],

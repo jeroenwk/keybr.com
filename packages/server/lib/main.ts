@@ -52,6 +52,7 @@ if (cluster.isPrimary) {
       service.start({
         app: container.get(Application, kMain),
         port: Env.getPort("SERVER_PORT", 3000),
+        host: Env.getString("SERVER_HOST", ""),
       });
       break;
     case "ws":
@@ -59,6 +60,7 @@ if (cluster.isPrimary) {
       service.start({
         app: container.get(Application, kGame),
         port: Env.getPort("SERVER_PORT_WS", 3001),
+        host: Env.getString("SERVER_HOST", ""),
       });
       container.get(Game).start();
       break;
