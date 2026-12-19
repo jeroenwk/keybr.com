@@ -12,7 +12,8 @@
     "dist": "electron-builder --publish never",
     "dist:linux": "electron-builder --linux --publish never",
     "dist:win": "electron-builder --win --publish never",
-    "dist:mac": "electron-builder --mac --publish never"
+    "dist:mac": "electron-builder --mac --publish never",
+    "test": "electron --no-sandbox test/sync.test.cjs"
   },
   "devDependencies": {
     "electron": "45.8.2",
@@ -29,6 +30,7 @@
       "main.cjs",
       "online.cjs",
       "preload.cjs",
+      "progress.cjs",
       "resources/icon.png",
       "package.json"
     ],

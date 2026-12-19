@@ -8,7 +8,8 @@ import {
 } from "@keybr/widget";
 import {
   mdiAccountCircle,
-  mdiCloudDownload,
+  mdiCloudSync,
+  mdiCogSync,
   mdiExitToApp,
   mdiLinkVariant,
 } from "@mdi/js";
@@ -22,7 +23,8 @@ export type DesktopBridge = {
   readonly onlineStatus: () => Promise<OnlineStatus>;
   readonly signIn: (url?: string) => Promise<OnlineStatus>;
   readonly signOut: () => Promise<OnlineStatus>;
-  readonly importFromOnline: () => Promise<ImportReport>;
+  readonly syncLessons: () => Promise<SyncReport>;
+  readonly copySettings: () => Promise<{ readonly copied: boolean }>;
 };
 
 export type OnlineStatus =
@@ -30,12 +32,37 @@ export type OnlineStatus =
   | { readonly state: "signed-out" }
   | { readonly state: "offline"; readonly message: string };
 
-export type ImportReport = {
-  readonly received: number;
-  readonly imported: number;
-  readonly skipped: number;
-  readonly settings: boolean;
+export type SyncReport = {
+  /** Lessons added to the app from keybr.com. */
+  readonly downloaded: number;
+  /** Lessons in the app that were missing on keybr.com. */
+  readonly toUpload: number;
+  /** Lessons uploaded to keybr.com. */
+  readonly uploaded: number;
+  /** The user chose not to upload this time. */
+  readonly uploadCancelled: boolean;
 };
+
+export function describeSync(report: SyncReport): string {
+  const lessons = (n: number) => `${n} lesson${n === 1 ? "" : "s"}`;
+  const parts: string[] = [];
+  parts.push(
+    report.downloaded > 0
+      ? `Added ${lessons(report.downloaded)} from keybr.com to the app.`
+      : "No new lessons on keybr.com.",
+  );
+  if (report.toUpload === 0) {
+    parts.push("keybr.com already has all lessons from the app.");
+  } else if (report.uploadCancelled) {
+    parts.push(
+      `${lessons(report.toUpload)} from the app were not uploaded; ` +
+        "sync again to upload them.",
+    );
+  } else {
+    parts.push(`Uploaded ${lessons(report.uploaded)} to keybr.com.`);
+  }
+  return parts.join(" ");
+}
 
 export function getDesktopBridge(): DesktopBridge | null {
   return (globalThis as any).keybrDesktop ?? null;
@@ -71,10 +98,12 @@ function OnlineAccount({ bridge }: { readonly bridge: DesktopBridge }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [link, setLink] = useState("");
+  const [changed, setChanged] = useState(false);
 
   const run = useCallback(async (task: () => Promise<void>) => {
     setBusy(true);
     setMessage(null);
+    setChanged(false);
     try {
       await task();
     } catch (err: any) {
@@ -104,9 +133,10 @@ function OnlineAccount({ bridge }: { readonly bridge: DesktopBridge }) {
   return (
     <FieldSet legend="keybr.com online account">
       <Para>
-        Sign in with the account you use on keybr.com to load your online typing
-        history and settings into this app. This needs an internet connection.
-        Uploading results from this app back to keybr.com is not available yet.
+        Sign in with the account you use on keybr.com to sync your lessons
+        between this app and your online profile, in both directions. This needs
+        an internet connection; the app itself works offline. While signed in,
+        the app syncs automatically when it starts and before it closes.
       </Para>
       {status == null && <Para>Checking…</Para>}
       {status?.state === "offline" && (
@@ -130,16 +160,30 @@ function OnlineAccount({ bridge }: { readonly bridge: DesktopBridge }) {
           <Para>
             <Button
               disabled={busy}
-              icon={<Icon shape={mdiCloudDownload} />}
-              label="Import from keybr.com"
+              icon={<Icon shape={mdiCloudSync} />}
+              label="Sync lessons with keybr.com"
+              title="Adds new keybr.com lessons to the app and uploads the app's new lessons to keybr.com."
               onClick={() => {
                 run(async () => {
-                  const report = await bridge.importFromOnline();
+                  setMessage(describeSync(await bridge.syncLessons()));
+                  setChanged(true);
+                }).catch(() => {});
+              }}
+            />{" "}
+            <Button
+              disabled={busy}
+              icon={<Icon shape={mdiCogSync} />}
+              label="Copy settings from keybr.com"
+              title="Replaces the app settings (keyboard layout, lessons, theme) with your keybr.com settings."
+              onClick={() => {
+                run(async () => {
+                  const { copied } = await bridge.copySettings();
                   setMessage(
-                    `Imported ${report.imported} lessons ` +
-                      `(${report.skipped} were already here)` +
-                      (report.settings ? " and your settings." : "."),
+                    copied
+                      ? "Copied your keybr.com settings to the app."
+                      : "Your keybr.com account has no saved settings.",
                   );
+                  setChanged(copied);
                 }).catch(() => {});
               }}
             />{" "}
@@ -202,12 +246,12 @@ function OnlineAccount({ bridge }: { readonly bridge: DesktopBridge }) {
       {message != null && (
         <>
           <Para>{message}</Para>
-          {message.startsWith("Imported") && (
+          {changed && (
             <Para>
               <Button
                 label="Show my profile"
                 onClick={() => {
-                  // Full reload, so that the imported data and settings are used.
+                  // Full reload, so that the new data and settings are used.
                   window.location.assign("/profile");
                 }}
               />

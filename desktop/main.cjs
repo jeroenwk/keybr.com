@@ -5,22 +5,34 @@
 // the local server is blocked. The optional keybr.com account link (online.cjs)
 // uses its own separate session.
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, session } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  ipcMain,
+  shell,
+  session,
+} = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const online = require("./online.cjs");
+const { openProgress } = require("./progress.cjs");
 
 // Fixed ports, so that the page origin (and therefore locally stored
 // settings and typing history) stays the same between launches.
-const PORT = 47821;
-const PORT_WS = 47822;
+const PORT = Number(process.env.KEYBR_PORT) || 47821; // Overridable for tests.
+const PORT_WS = PORT + 1;
 const ORIGIN = `http://localhost:${PORT}`;
 
 let server = null;
 let mainWindow = null;
 let quitting = false;
+let serverReady = false;
+let syncing = false;
+let closeSyncDone = false;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -43,7 +55,10 @@ function serverRoot() {
 function startServer() {
   const dataDir = path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataDir, { recursive: true });
-  const log = fs.openSync(path.join(app.getPath("userData"), "server.log"), "w");
+  const log = fs.openSync(
+    path.join(app.getPath("userData"), "server.log"),
+    "w",
+  );
   const env = {
     ...process.env,
     ELECTRON_RUN_AS_NODE: "1",
@@ -111,7 +126,11 @@ function waitForServer(timeoutMs = 60000) {
 function isLocal(url) {
   try {
     const u = new URL(url);
-    if (u.protocol === "data:" || u.protocol === "blob:" || u.protocol === "devtools:") {
+    if (
+      u.protocol === "data:" ||
+      u.protocol === "blob:" ||
+      u.protocol === "devtools:"
+    ) {
       return true;
     }
     return u.hostname === "localhost" || u.hostname === "127.0.0.1";
@@ -174,7 +193,11 @@ function buildMenu() {
     {
       label: "View",
       submenu: [
-        { label: "Home", accelerator: "CmdOrCtrl+H", click: () => mainWindow?.loadURL(`${ORIGIN}/`) },
+        {
+          label: "Home",
+          accelerator: "CmdOrCtrl+H",
+          click: () => mainWindow?.loadURL(`${ORIGIN}/`),
+        },
         { role: "reload" },
         { type: "separator" },
         { role: "resetZoom" },
@@ -204,7 +227,109 @@ function setupIpc() {
   handle("keybr:online-status", () => online.status());
   handle("keybr:sign-in", (url) => online.signIn(mainWindow, url));
   handle("keybr:sign-out", () => online.signOut());
-  handle("keybr:import", () => online.importFromOnline(ORIGIN));
+  handle("keybr:sync", async () => {
+    if (syncing) throw new Error("A sync is already running.");
+    syncing = true;
+    try {
+      return await online.syncLessons(ORIGIN, mainWindow);
+    } finally {
+      syncing = false;
+    }
+  });
+  handle("keybr:copy-settings", () => online.copySettings(ORIGIN));
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function withTimeout(promise, ms, what) {
+  return Promise.race([
+    promise,
+    sleep(ms).then(() => {
+      throw new Error(`${what} took too long`);
+    }),
+  ]);
+}
+
+/**
+ * Syncs lessons with keybr.com, with a progress window, if the app is signed
+ * in to keybr.com and it can be reached. Does nothing otherwise (offline).
+ * Uploads without asking: automatic sync is what the user chose.
+ * Returns the sync report, or null if there was no sync.
+ */
+async function autoSync(when) {
+  if (syncing || mainWindow == null || mainWindow.isDestroyed()) return null;
+  syncing = true;
+  let progress = null;
+  try {
+    const title =
+      when === "close"
+        ? "Syncing with keybr.com before closing"
+        : "Syncing with keybr.com";
+    if (when === "close") {
+      // Show feedback right away; checking the connection may take a moment.
+      progress = await openProgress(mainWindow, title);
+      progress.update(0.05, "Checking the connection to keybr.com…");
+    }
+    const status = await online.status();
+    if (status.state !== "signed-in") return null; // Offline or not linked.
+    progress ??= await openProgress(mainWindow, title);
+    const report = await withTimeout(
+      online.syncLessons(ORIGIN, mainWindow, {
+        confirm: async () => true,
+        onProgress: (fraction, text) => progress.update(fraction, text),
+      }),
+      120000,
+      "The sync",
+    );
+    await sleep(500); // Let "Done." be seen.
+    return report;
+  } catch (err) {
+    progress?.error(
+      `Sync failed: ${err.message || err}. Your lessons are safe in the ` +
+        "app; they will be synced next time.",
+    );
+    await sleep(3000);
+    return null;
+  } finally {
+    progress?.close();
+    syncing = false;
+  }
+}
+
+function setupAutoSync() {
+  // At startup, once the app page is shown.
+  mainWindow.webContents.once("did-finish-load", () => {
+    autoSync("startup").then((report) => {
+      if (process.env.KEYBR_SMOKE_TEST === "1") {
+        // Test hook: report, then close the window (which syncs again).
+        console.log("SMOKE startup-sync", JSON.stringify(report));
+        setTimeout(() => mainWindow?.close(), 1000);
+      }
+      if (
+        report != null &&
+        report.downloaded > 0 &&
+        !mainWindow.isDestroyed()
+      ) {
+        mainWindow.reload(); // Show the lessons that came from keybr.com.
+      }
+    });
+  });
+  // Before closing: hold the window until the sync is done.
+  mainWindow.on("close", (event) => {
+    if (closeSyncDone || !serverReady) return;
+    event.preventDefault();
+    if (syncing) return; // Already syncing; closing again is ignored.
+    autoSync("close")
+      .then((report) => {
+        if (process.env.KEYBR_SMOKE_TEST === "1") {
+          console.log("SMOKE close-sync", JSON.stringify(report));
+        }
+      })
+      .finally(() => {
+        closeSyncDone = true;
+        if (mainWindow != null && !mainWindow.isDestroyed()) mainWindow.close();
+      });
+  });
 }
 
 async function main() {
@@ -215,6 +340,8 @@ async function main() {
   startServer();
   try {
     await waitForServer();
+    serverReady = true;
+    setupAutoSync();
     mainWindow?.loadURL(`${ORIGIN}/`);
   } catch (err) {
     dialog.showErrorBox("keybr", String(err.message || err));
@@ -222,7 +349,19 @@ async function main() {
   }
 }
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  // Quit from the menu or keyboard: go through the window's close (and sync)
+  // first; the local server is needed for the sync.
+  if (
+    !closeSyncDone &&
+    serverReady &&
+    mainWindow != null &&
+    !mainWindow.isDestroyed()
+  ) {
+    event.preventDefault();
+    mainWindow.close();
+    return;
+  }
   quitting = true;
   stopServer();
 });

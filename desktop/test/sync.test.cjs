@@ -1,0 +1,258 @@
+"use strict";
+
+// End-to-end test of the keybr.com sync, run inside Electron:
+//   the real app code (online.cjs) + the real local keybr server (../root)
+//   + a fake keybr.com server. Nothing is sent to the real keybr.com.
+//
+// Run with: npm test   (in the desktop folder, after building ../root)
+
+const { app } = require("electron");
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+
+const LOCAL_PORT = 47841;
+const ONLINE_PORT = 47851;
+const LOCAL = `http://localhost:${LOCAL_PORT}`;
+process.env.KEYBR_ONLINE_URL = `http://localhost:${ONLINE_PORT}`;
+
+const online = require("../online.cjs");
+
+// Real typing data in the keybr.com download format (1318 valid lessons).
+const SAMPLE = fs.readFileSync(
+  path.join(
+    __dirname,
+    "..",
+    "..",
+    "packages",
+    "keybr-result-loader",
+    "assets",
+    "example1.stats",
+  ),
+);
+const SAMPLE_LESSONS = 1318;
+
+// --- Fake keybr.com ---------------------------------------------------------
+
+const fake = {
+  data: SAMPLE, // What GET /_/sync/data returns.
+  signedIn: true,
+  uploads: [], // Bodies of POST /_/sync/data.
+  failUploads: false,
+  settings: { "keyboard.layout": "fr-fr" },
+};
+
+function startFakeOnline() {
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      if (!fake.signedIn && req.url.startsWith("/_/")) {
+        res.writeHead(403).end();
+        return;
+      }
+      if (req.url === "/_/sync/data" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/octet-stream" });
+        res.end(fake.data);
+      } else if (req.url === "/_/sync/data" && req.method === "POST") {
+        if (fake.failUploads) {
+          res.writeHead(500).end();
+          return;
+        }
+        fake.uploads.push(Buffer.concat(chunks));
+        res.writeHead(204).end();
+      } else if (req.url === "/_/sync/settings") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(fake.settings));
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+  });
+  return new Promise((resolve) =>
+    server.listen(ONLINE_PORT, () => resolve(server)),
+  );
+}
+
+// --- Local keybr server (desktop mode) --------------------------------------
+
+function startLocal(dataDir) {
+  const child = spawn(
+    process.execPath,
+    [path.join(__dirname, "..", "..", "root", "index.js")],
+    {
+      cwd: dataDir,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        NODE_ENV: "production",
+        KEYBR_DESKTOP: "1",
+        APP_URL: `${LOCAL}/`,
+        COOKIE_DOMAIN: "localhost",
+        COOKIE_SECURE: "false",
+        DATA_DIR: dataDir,
+        DATABASE_CLIENT: "sqlite",
+        DATABASE_FILENAME: path.join(dataDir, "database.sqlite"),
+        SERVER_PORT: String(LOCAL_PORT),
+        SERVER_PORT_WS: String(LOCAL_PORT + 1),
+      },
+      stdio: "ignore",
+    },
+  );
+  return child;
+}
+
+async function waitFor(url) {
+  for (let i = 0; i < 120; i++) {
+    try {
+      await fetch(url);
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  throw new Error(`Timeout waiting for ${url}`);
+}
+
+// --- Tests ------------------------------------------------------------------
+
+const yes = async () => true;
+const no = async () => false;
+
+const tests = [
+  [
+    "first sync imports the whole online history",
+    async () => {
+      const r = await online.syncLessons(LOCAL, null, { confirm: yes });
+      assert.deepEqual(r, {
+        downloaded: SAMPLE_LESSONS,
+        toUpload: 0,
+        uploaded: 0,
+        uploadCancelled: false,
+      });
+    },
+  ],
+  [
+    "second sync changes nothing",
+    async () => {
+      const r = await online.syncLessons(LOCAL, null, { confirm: yes });
+      assert.equal(r.downloaded, 0);
+      assert.equal(r.toUpload, 0);
+      assert.equal(fake.uploads.length, 0);
+    },
+  ],
+  [
+    "declining the upload sends nothing",
+    async () => {
+      fake.data = Buffer.alloc(0); // keybr.com is missing every lesson.
+      const r = await online.syncLessons(LOCAL, null, { confirm: no });
+      assert.equal(r.toUpload, SAMPLE_LESSONS);
+      assert.equal(r.uploadCancelled, true);
+      assert.equal(r.uploaded, 0);
+      assert.equal(fake.uploads.length, 0);
+    },
+  ],
+  [
+    "a failed upload is reported",
+    async () => {
+      fake.failUploads = true;
+      await assert.rejects(
+        online.syncLessons(LOCAL, null, { confirm: yes }),
+        /HTTP 500/,
+      );
+      fake.failUploads = false;
+      fake.uploads = [];
+    },
+  ],
+  [
+    "lessons missing online are uploaded in batches",
+    async () => {
+      const r = await online.syncLessons(LOCAL, null, { confirm: yes });
+      assert.equal(r.uploaded, SAMPLE_LESSONS);
+      assert.equal(fake.uploads.length, 3); // 500 + 500 + 318
+      for (const body of fake.uploads) {
+        assert.ok(body.length > 0 && body.length < 1048576);
+      }
+    },
+  ],
+  [
+    "after the upload, nothing is left to do",
+    async () => {
+      fake.data = SAMPLE; // keybr.com has everything again.
+      fake.uploads = [];
+      const r = await online.syncLessons(LOCAL, null, { confirm: yes });
+      assert.equal(r.downloaded, 0);
+      assert.equal(r.toUpload, 0);
+      assert.equal(fake.uploads.length, 0);
+    },
+  ],
+  [
+    "progress is reported from start to end",
+    async () => {
+      fake.data = Buffer.alloc(0);
+      const steps = [];
+      await online.syncLessons(LOCAL, null, {
+        confirm: yes,
+        onProgress: (fraction, text) => steps.push([fraction, text]),
+      });
+      fake.data = SAMPLE;
+      const fractions = steps.map(([f]) => f);
+      assert.deepEqual(
+        [...fractions].sort((a, b) => a - b),
+        fractions,
+      );
+      assert.equal(fractions[0] > 0, true);
+      assert.equal(fractions.at(-1), 1);
+      assert.ok(steps.some(([, t]) => /part 3 of 3/.test(t)));
+    },
+  ],
+  [
+    "copy settings from keybr.com",
+    async () => {
+      assert.deepEqual(await online.copySettings(LOCAL), { copied: true });
+      const local = await (await fetch(`${LOCAL}/_/sync/settings`)).json();
+      assert.equal(local["keyboard.layout"], "fr-fr");
+    },
+  ],
+  [
+    "status reports signed-in and signed-out",
+    async () => {
+      assert.equal((await online.status()).state, "signed-in");
+      fake.signedIn = false;
+      assert.equal((await online.status()).state, "signed-out");
+      await assert.rejects(
+        online.syncLessons(LOCAL, null, { confirm: yes }),
+        /Not signed in/,
+      );
+      fake.signedIn = true;
+    },
+  ],
+];
+
+app.whenReady().then(async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "keybr-sync-test-"));
+  const fakeServer = await startFakeOnline();
+  const local = startLocal(dataDir);
+  let failed = 0;
+  try {
+    await waitFor(`${LOCAL}/`);
+    for (const [name, fn] of tests) {
+      try {
+        await fn();
+        console.log(`✔ ${name}`);
+      } catch (err) {
+        failed++;
+        console.log(`✖ ${name}\n  ${err.stack || err}`);
+      }
+    }
+  } finally {
+    local.kill();
+    fakeServer.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+  console.log(`ℹ pass ${tests.length - failed}\nℹ fail ${failed}`);
+  app.exit(failed > 0 ? 1 : 0);
+});

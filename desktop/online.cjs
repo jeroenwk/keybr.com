@@ -9,7 +9,8 @@
 
 const { BrowserWindow, app, dialog, session, shell } = require("electron");
 
-const ONLINE = "https://www.keybr.com";
+// Overridable for tests only.
+const ONLINE = process.env.KEYBR_ONLINE_URL || "https://www.keybr.com";
 
 // Ads and trackers are blocked on keybr.com too. (Paddle must stay allowed:
 // keybr.com's account page fails to load without it.)
@@ -61,6 +62,8 @@ function onlineFetch(path, init = {}) {
   return getSession().fetch(ONLINE + path, {
     credentials: "include",
     cache: "no-store",
+    // Never hang the app on a slow or broken connection.
+    signal: AbortSignal.timeout(init.timeout ?? 20000),
     ...init,
   });
 }
@@ -68,7 +71,7 @@ function onlineFetch(path, init = {}) {
 async function status() {
   let res;
   try {
-    res = await onlineFetch("/_/sync/settings");
+    res = await onlineFetch("/_/sync/settings", { timeout: 8000 });
   } catch (err) {
     return { state: "offline", message: String(err.message || err) };
   }
@@ -168,44 +171,126 @@ async function signOut() {
   return { state: "signed-out" };
 }
 
-async function importFromOnline(localOrigin) {
+async function downloadOnlineData() {
   const res = await onlineFetch("/_/sync/data");
   if (res.status === 401 || res.status === 403) {
     throw new Error("Not signed in to keybr.com.");
   }
-  let data = Buffer.alloc(0);
-  if (res.ok) {
-    data = Buffer.from(await res.arrayBuffer());
-  } else if (res.status !== 404) {
+  if (res.status === 404) {
+    return Buffer.alloc(0);
+  }
+  if (!res.ok) {
     throw new Error(`keybr.com answered with HTTP ${res.status}.`);
   }
-  let report = { received: 0, imported: 0, skipped: 0 };
-  if (data.length > 0) {
-    const local = await fetch(`${localOrigin}/_/desktop/import`, {
-      method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: data,
-    });
-    if (!local.ok) {
-      throw new Error(`Import failed (HTTP ${local.status}).`);
-    }
-    report = await local.json();
-  }
-  // Settings (keyboard layout, lesson options, theme, ...).
-  let settings = false;
-  const sres = await onlineFetch("/_/sync/settings");
-  if (sres.ok) {
-    const json = await sres.json();
-    if (json && typeof json === "object" && Object.keys(json).length > 0) {
-      const local = await fetch(`${localOrigin}/_/sync/settings`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(json),
-      });
-      settings = local.ok;
-    }
-  }
-  return { ...report, settings };
+  return Buffer.from(await res.arrayBuffer());
 }
 
-module.exports = { status, signIn, signOut, importFromOnline };
+/**
+ * Two-way sync of lessons with keybr.com:
+ * online-only lessons are added to the app, then app-only lessons are
+ * uploaded to keybr.com after the user confirms. Safe to run repeatedly.
+ */
+async function syncLessons(
+  localOrigin,
+  parent,
+  { confirm = confirmUpload, onProgress = () => {} } = {},
+) {
+  onProgress(0.1, "Downloading lessons from keybr.com…");
+  const online = await downloadOnlineData();
+  onProgress(0.4, "Merging with the lessons in the app…");
+  const local = await fetch(`${localOrigin}/_/desktop/sync`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: online,
+  });
+  if (!local.ok) {
+    throw new Error(`Sync failed in the app (HTTP ${local.status}).`);
+  }
+  const plan = await local.json();
+  let uploaded = 0;
+  let uploadCancelled = false;
+  if (plan.upload.count > 0) {
+    if (await confirm(parent, plan.upload.count)) {
+      const { batches } = plan.upload;
+      for (const [i, batch] of batches.entries()) {
+        onProgress(
+          0.5 + (0.5 * i) / batches.length,
+          `Uploading ${plan.upload.count} lessons to keybr.com` +
+            (batches.length > 1
+              ? ` (part ${i + 1} of ${batches.length})…`
+              : "…"),
+        );
+        const res = await onlineFetch("/_/sync/data", {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: Buffer.from(batch.data, "base64"),
+        });
+        if (!res.ok) {
+          throw new Error(
+            `Upload to keybr.com failed (HTTP ${res.status}) after ` +
+              `${uploaded} lessons. Sync again to continue.`,
+          );
+        }
+        uploaded += batch.count;
+      }
+    } else {
+      uploadCancelled = true;
+    }
+  }
+  onProgress(1, "Done.");
+  return {
+    downloaded: plan.imported,
+    toUpload: plan.upload.count,
+    uploaded,
+    uploadCancelled,
+  };
+}
+
+async function confirmUpload(parent, count) {
+  const { response } = await dialog.showMessageBox(parent, {
+    type: "question",
+    title: "Upload to keybr.com",
+    message:
+      `Upload ${count} lesson${count === 1 ? "" : "s"} ` +
+      "from this app to your keybr.com profile?",
+    detail:
+      "These lessons were typed in the app and are not on keybr.com yet. " +
+      "They will also count for the keybr.com high scores.",
+    buttons: ["Upload", "Not now"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return response === 0;
+}
+
+/** One-way: replaces the app settings with the keybr.com settings. */
+async function copySettings(localOrigin) {
+  const res = await onlineFetch("/_/sync/settings");
+  if (res.status === 401 || res.status === 403) {
+    throw new Error("Not signed in to keybr.com.");
+  }
+  if (!res.ok) {
+    throw new Error(`keybr.com answered with HTTP ${res.status}.`);
+  }
+  const json = await res.json();
+  if (!json || typeof json !== "object" || Object.keys(json).length === 0) {
+    return { copied: false };
+  }
+  const local = await fetch(`${localOrigin}/_/sync/settings`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(json),
+  });
+  if (!local.ok) {
+    throw new Error(`Saving settings failed (HTTP ${local.status}).`);
+  }
+  return { copied: true };
+}
+
+module.exports = {
+  status,
+  signIn,
+  signOut,
+  syncLessons,
+  copySettings,
+};

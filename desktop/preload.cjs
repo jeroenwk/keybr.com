@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld("keybrDesktop", {
   onlineStatus: () => ipcRenderer.invoke("keybr:online-status"),
   signIn: (url) => ipcRenderer.invoke("keybr:sign-in", url ?? null),
   signOut: () => ipcRenderer.invoke("keybr:sign-out"),
-  importFromOnline: () => ipcRenderer.invoke("keybr:import"),
+  syncLessons: () => ipcRenderer.invoke("keybr:sync"),
+  copySettings: () => ipcRenderer.invoke("keybr:copy-settings"),
 });

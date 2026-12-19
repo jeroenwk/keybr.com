@@ -7,7 +7,7 @@ import { HighScoresFactory } from "@keybr/highscores";
 import { type NamedUser } from "@keybr/pages-shared";
 import { PublicId } from "@keybr/publicid";
 import { type Result } from "@keybr/result";
-import { parseFile, parseMessage } from "@keybr/result-io";
+import { formatMessage, parseFile, parseMessage } from "@keybr/result-io";
 import { UserDataFactory } from "@keybr/result-userdata";
 import { type AuthState, pProfileOwner } from "../auth/index.ts";
 
@@ -47,12 +47,22 @@ export class Controller {
   }
 
   /**
-   * Desktop app only: merges typing data downloaded from keybr.com
-   * (in the file format of `GET /_/sync/data`) into the local account.
-   * Results that already exist locally are skipped.
+   * Desktop app only: two-way merge with the keybr.com online account.
+   *
+   * The request body is the online typing data, as downloaded from
+   * `GET https://www.keybr.com/_/sync/data` (file format, may be empty).
+   *
+   * 1. Online lessons that are missing locally are added to the local account.
+   * 2. Local lessons that are missing online are returned in `upload.batches`,
+   *    ready to be sent to `POST https://www.keybr.com/_/sync/data` one batch
+   *    per request (`data` is base64, in the format that endpoint expects).
+   *
+   * Lessons are never modified once recorded, so the merge is a set union.
+   * It is idempotent: running it again after an interrupted upload only
+   * returns the lessons that are still missing online.
    */
-  @http.POST("/_/desktop/import")
-  async importData(
+  @http.POST("/_/desktop/sync")
+  async syncData(
     ctx: Context<RouterState & AuthState>,
     @body.binary(null, { maxLength: 512 * 1048576 }) value: Buffer,
   ) {
@@ -61,30 +71,46 @@ export class Controller {
     }
     const { id } = ctx.state.requireUser();
     const userData = this.userData.load(new PublicId(id!));
-    const seen = new Set<string>();
+    const local: Result[] = [];
     for await (const result of userData.read()) {
-      seen.add(resultKey(result));
+      local.push(result);
     }
-    let incoming: Result[];
+    let online: Result[];
     try {
-      incoming = [...parseFile(new Uint8Array(value))];
+      online = value.length > 0 ? [...parseFile(new Uint8Array(value))] : [];
     } catch (err: any) {
       throw new BadRequestError(err.message);
     }
+    // Online → local.
+    const localKeys = new Set(local.map(resultKey));
     const added: Result[] = [];
-    for (const result of incoming) {
+    for (const result of online) {
       const key = resultKey(result);
-      if (result.validate() && !seen.has(key)) {
-        seen.add(key);
+      if (result.validate() && !localKeys.has(key)) {
+        localKeys.add(key);
         added.push(result);
       }
     }
     added.sort((a, b) => a.timeStamp - b.timeStamp);
     await userData.append(added);
+    // Local → online.
+    const onlineKeys = new Set(online.map(resultKey));
+    const missingOnline = local.filter(
+      (result) => result.validate() && !onlineKeys.has(resultKey(result)),
+    );
+    const batches: { count: number; data: string }[] = [];
+    for (let i = 0; i < missingOnline.length; i += uploadBatchSize) {
+      const batch = missingOnline.slice(i, i + uploadBatchSize);
+      batches.push({
+        count: batch.length,
+        data: Buffer.from(formatMessage(batch)).toString("base64"),
+      });
+    }
     ctx.response.body = {
-      received: incoming.length,
+      received: online.length,
       imported: added.length,
-      skipped: incoming.length - added.length,
+      skipped: online.length - added.length,
+      upload: { count: missingOnline.length, batches },
     };
   }
 
@@ -96,6 +122,10 @@ export class Controller {
   }
 }
 
+// keybr.com accepts at most 1 MiB per upload; a lesson takes well under 1 KiB.
+const uploadBatchSize = 500;
+
+/** Identifies a lesson. Timestamps are stored with a precision of seconds. */
 function resultKey(result: Result): string {
   return `${result.timeStamp}:${result.length}:${result.time}:${result.errors}`;
 }

@@ -3,12 +3,22 @@ import { FakeIntlProvider } from "@keybr/intl";
 import { fireEvent, render } from "@testing-library/react";
 import { equal, isNotNull } from "rich-assert";
 import {
+  describeSync,
   DesktopAccountPage,
   type DesktopBridge,
   type OnlineStatus,
+  type SyncReport,
 } from "./DesktopAccountPage.tsx";
 
-function fakeBridge(initial: OnlineStatus) {
+function fakeBridge(
+  initial: OnlineStatus,
+  sync: SyncReport = {
+    downloaded: 3,
+    toUpload: 2,
+    uploaded: 2,
+    uploadCancelled: false,
+  },
+) {
   const calls: string[] = [];
   let status = initial;
   const bridge: DesktopBridge = {
@@ -26,9 +36,13 @@ function fakeBridge(initial: OnlineStatus) {
       status = { state: "signed-out" };
       return status;
     },
-    importFromOnline: async () => {
-      calls.push("import");
-      return { received: 5, imported: 3, skipped: 2, settings: true };
+    syncLessons: async () => {
+      calls.push("sync");
+      return sync;
+    },
+    copySettings: async () => {
+      calls.push("settings");
+      return { copied: true };
     },
   };
   return { bridge, calls };
@@ -48,7 +62,7 @@ test("outside of the desktop app", () => {
   r.unmount();
 });
 
-test("sign in, import and sign out", async () => {
+test("sign in, sync, copy settings and sign out", async () => {
   const { bridge, calls } = fakeBridge({ state: "signed-out" });
   const r = render(
     <FakeIntlProvider>
@@ -59,16 +73,19 @@ test("sign in, import and sign out", async () => {
   fireEvent.click(await r.findByText("Sign in to keybr.com"));
   await r.findByText("alice");
 
-  fireEvent.click(r.getByText("Import from keybr.com"));
+  fireEvent.click(r.getByText("Sync lessons with keybr.com"));
   await r.findByText(
-    "Imported 3 lessons (2 were already here) and your settings.",
+    "Added 3 lessons from keybr.com to the app. Uploaded 2 lessons to keybr.com.",
   );
   isNotNull(r.queryByText("Show my profile"));
+
+  fireEvent.click(r.getByText("Copy settings from keybr.com"));
+  await r.findByText("Copied your keybr.com settings to the app.");
 
   fireEvent.click(r.getByText("Sign out of keybr.com"));
   await r.findByText("Sign in to keybr.com");
 
-  equal(calls.join(","), "status,signIn,import,signOut");
+  equal(calls.join(","), "status,signIn,sync,settings,signOut");
 
   r.unmount();
 });
@@ -105,6 +122,50 @@ test("show when keybr.com cannot be reached", async () => {
     exact: false,
   });
   isNotNull(r.queryByText("Sign in to keybr.com"));
+
+  r.unmount();
+});
+
+test("describe sync results", () => {
+  equal(
+    describeSync({
+      downloaded: 0,
+      toUpload: 0,
+      uploaded: 0,
+      uploadCancelled: false,
+    }),
+    "No new lessons on keybr.com. keybr.com already has all lessons from the app.",
+  );
+  equal(
+    describeSync({
+      downloaded: 1,
+      toUpload: 4,
+      uploaded: 0,
+      uploadCancelled: true,
+    }),
+    "Added 1 lesson from keybr.com to the app. " +
+      "4 lessons from the app were not uploaded; sync again to upload them.",
+  );
+});
+
+test("show sync errors", async () => {
+  const { bridge } = fakeBridge({ state: "signed-in", name: "alice" });
+  const failing: DesktopBridge = {
+    ...bridge,
+    syncLessons: async () => {
+      throw new Error("Upload to keybr.com failed (HTTP 500)");
+    },
+  };
+  const r = render(
+    <FakeIntlProvider>
+      <DesktopAccountPage bridge={failing} />
+    </FakeIntlProvider>,
+  );
+
+  fireEvent.click(await r.findByText("Sync lessons with keybr.com"));
+  await r.findByText(
+    "Something went wrong: Upload to keybr.com failed (HTTP 500)",
+  );
 
   r.unmount();
 });

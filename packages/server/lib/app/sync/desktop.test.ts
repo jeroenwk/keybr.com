@@ -2,8 +2,8 @@ import { test } from "node:test";
 import { Application } from "@fastr/core";
 import { User } from "@keybr/database";
 import { PublicId } from "@keybr/publicid";
-import { ResultFaker } from "@keybr/result";
-import { fileChunk, fileHeader, parseFile } from "@keybr/result-io";
+import { type Result, ResultFaker } from "@keybr/result";
+import { fileChunk, fileHeader, parseMessage } from "@keybr/result-io";
 import { UserDataFactory } from "@keybr/result-userdata";
 import { deepEqual, equal, isNotNull } from "rich-assert";
 import { kMain } from "../module.ts";
@@ -13,6 +13,16 @@ import { startApp } from "../test/request.ts";
 const now = new Date("2001-02-03T04:05:06Z");
 
 const context = new TestContext();
+
+type SyncResponse = {
+  readonly received: number;
+  readonly imported: number;
+  readonly skipped: number;
+  readonly upload: {
+    readonly count: number;
+    readonly batches: { readonly count: number; readonly data: string }[];
+  };
+};
 
 function withDesktopMode(enabled: boolean): () => void {
   const saved = process.env.KEYBR_DESKTOP;
@@ -30,18 +40,51 @@ function withDesktopMode(enabled: boolean): () => void {
   };
 }
 
-function toFile(results: Parameters<typeof fileChunk>[0]): Buffer {
+/** The online data, as served by `GET /_/sync/data`. */
+function toFile(results: readonly Result[]): Buffer {
+  if (results.length === 0) {
+    return Buffer.alloc(0);
+  }
   return Buffer.concat([fileHeader(), fileChunk(results)]);
 }
 
-async function localUserData() {
+/** The lessons that the app would upload to keybr.com. */
+function uploaded(body: SyncResponse): number[] {
+  const timeStamps: number[] = [];
+  for (const batch of body.upload.batches) {
+    for (const result of parseMessage(Buffer.from(batch.data, "base64"))) {
+      timeStamps.push(result.timeStamp);
+    }
+  }
+  return timeStamps;
+}
+
+async function setup() {
+  const request = startApp(context.get(Application, kMain));
+  await request.GET("/_/sync/data").send(); // Creates the local user.
   const user = await User.findByEmail("me@keybr.local");
   isNotNull(user);
   const userData = context.get(UserDataFactory).load(new PublicId(user.id!));
-  return userData;
+  await userData.delete();
+  const sync = async (online: readonly Result[]) => {
+    const response = await request
+      .POST("/_/desktop/sync")
+      .type("application/octet-stream")
+      .send(toFile(online));
+    equal(response.status, 200);
+    return (await response.body.json()) as SyncResponse;
+  };
+  const stored = async () => {
+    const timeStamps: number[] = [];
+    for await (const result of userData.read()) {
+      timeStamps.push(result.timeStamp);
+    }
+    return timeStamps;
+  };
+  return { request, userData, sync, stored };
 }
 
-test("import endpoint does not exist outside of the desktop app", async (ctx) => {
+test("sync endpoint does not exist outside of the desktop app", async (ctx) => {
   ctx.after(withDesktopMode(false));
   ctx.mock.timers.enable({ apis: ["Date"], now });
 
@@ -49,7 +92,7 @@ test("import endpoint does not exist outside of the desktop app", async (ctx) =>
   const faker = new ResultFaker({ timeStamp: now.getTime() });
 
   const response = await request
-    .POST("/_/desktop/import")
+    .POST("/_/desktop/sync")
     .type("application/octet-stream")
     .send(toFile([faker.nextResult()]));
 
@@ -69,89 +112,126 @@ test("desktop app signs in the local user automatically", async (ctx) => {
   isNotNull(await User.findByEmail("me@keybr.local"));
 });
 
-test("import merges data and skips duplicates", async (ctx) => {
+test("first sync: import the online history into an empty app", async (ctx) => {
   ctx.after(withDesktopMode(true));
   ctx.mock.timers.enable({ apis: ["Date"], now });
 
-  const request = startApp(context.get(Application, kMain));
-  await request.GET("/_/sync/data").send(); // Creates the local user.
-  const userData = await localUserData();
-  await userData.delete();
-
+  const { sync, stored } = await setup();
   const faker = new ResultFaker({ timeStamp: now.getTime() });
-  const r1 = faker.nextResult();
-  const r2 = faker.nextResult();
-  const r3 = faker.nextResult();
+  const o1 = faker.nextResult();
+  const o2 = faker.nextResult();
   const invalid = faker.nextResult({ length: 0, time: 0 });
 
-  // A lesson that was already typed in the app.
-  await userData.append([r1]);
+  const body = await sync([o1, o2, invalid]);
 
-  // First import: r1 exists, invalid is dropped.
-  const response1 = await request
-    .POST("/_/desktop/import")
-    .type("application/octet-stream")
-    .send(toFile([r1, r2, invalid]));
-  equal(response1.status, 200);
-  deepEqual(await response1.body.json(), {
-    received: 3,
-    imported: 1,
-    skipped: 2,
-  });
-
-  // Second import: only r3 is new.
-  const response2 = await request
-    .POST("/_/desktop/import")
-    .type("application/octet-stream")
-    .send(toFile([r1, r2, r3]));
-  equal(response2.status, 200);
-  deepEqual(await response2.body.json(), {
-    received: 3,
-    imported: 1,
-    skipped: 2,
-  });
-
-  // The local data now has each lesson exactly once.
-  const stored = [];
-  for await (const result of userData.read()) {
-    stored.push(result.timeStamp);
-  }
-  deepEqual(stored, [r1.timeStamp, r2.timeStamp, r3.timeStamp]);
+  equal(body.received, 3);
+  equal(body.imported, 2);
+  equal(body.skipped, 1);
+  equal(body.upload.count, 0);
+  deepEqual(body.upload.batches, []);
+  deepEqual(await stored(), [o1.timeStamp, o2.timeStamp]);
 });
 
-test("import rejects garbage", async (ctx) => {
+test("lessons typed offline in the app are uploaded", async (ctx) => {
+  ctx.after(withDesktopMode(true));
+  ctx.mock.timers.enable({ apis: ["Date"], now });
+
+  const { userData, sync, stored } = await setup();
+  const faker = new ResultFaker({ timeStamp: now.getTime() });
+  const shared = faker.nextResult();
+  const offline1 = faker.nextResult();
+  const offline2 = faker.nextResult();
+  await userData.append([shared, offline1, offline2]);
+
+  const body = await sync([shared]);
+
+  equal(body.imported, 0);
+  equal(body.upload.count, 2);
+  deepEqual(uploaded(body), [offline1.timeStamp, offline2.timeStamp]);
+  deepEqual(await stored(), [
+    shared.timeStamp,
+    offline1.timeStamp,
+    offline2.timeStamp,
+  ]);
+});
+
+test("newer online lessons and offline lessons are merged both ways", async (ctx) => {
+  ctx.after(withDesktopMode(true));
+  ctx.mock.timers.enable({ apis: ["Date"], now });
+
+  const { userData, sync, stored } = await setup();
+  const faker = new ResultFaker({ timeStamp: now.getTime() });
+  const shared = faker.nextResult();
+  const offline = faker.nextResult();
+  const onlineNewer = faker.nextResult(); // Typed on the website later.
+  await userData.append([shared, offline]);
+
+  const body = await sync([shared, onlineNewer]);
+
+  equal(body.imported, 1);
+  deepEqual(uploaded(body), [offline.timeStamp]);
+  deepEqual(await stored(), [
+    shared.timeStamp,
+    offline.timeStamp,
+    onlineNewer.timeStamp,
+  ]);
+});
+
+test("sync is idempotent after the upload", async (ctx) => {
+  ctx.after(withDesktopMode(true));
+  ctx.mock.timers.enable({ apis: ["Date"], now });
+
+  const { userData, sync } = await setup();
+  const faker = new ResultFaker({ timeStamp: now.getTime() });
+  const shared = faker.nextResult();
+  const offline = faker.nextResult();
+  await userData.append([shared, offline]);
+
+  const first = await sync([shared]);
+  equal(first.upload.count, 1);
+
+  // keybr.com now has both lessons: nothing left to do in either direction.
+  const second = await sync([shared, offline]);
+  equal(second.imported, 0);
+  equal(second.upload.count, 0);
+});
+
+test("uploads are split into batches", async (ctx) => {
+  ctx.after(withDesktopMode(true));
+  ctx.mock.timers.enable({ apis: ["Date"], now });
+
+  const { userData, sync } = await setup();
+  const faker = new ResultFaker({ timeStamp: now.getTime() });
+  const offline = [];
+  for (let i = 0; i < 1201; i++) {
+    offline.push(faker.nextResult());
+  }
+  await userData.append(offline);
+
+  const body = await sync([]);
+
+  equal(body.upload.count, 1201);
+  equal(body.upload.batches.length, 3);
+  equal(uploaded(body).length, 1201);
+  deepEqual(
+    body.upload.batches.map((batch) => batch.count),
+    [500, 500, 201],
+  );
+  for (const batch of body.upload.batches) {
+    equal(Buffer.from(batch.data, "base64").length < 1048576, true);
+  }
+});
+
+test("sync rejects garbage", async (ctx) => {
   ctx.after(withDesktopMode(true));
   ctx.mock.timers.enable({ apis: ["Date"], now });
 
   const request = startApp(context.get(Application, kMain));
 
   const response = await request
-    .POST("/_/desktop/import")
+    .POST("/_/desktop/sync")
     .type("application/octet-stream")
     .send(Buffer.from("garbage"));
 
   equal(response.status, 400);
-});
-
-test("imported file round-trips through the export endpoint", async (ctx) => {
-  ctx.after(withDesktopMode(true));
-  ctx.mock.timers.enable({ apis: ["Date"], now });
-
-  const request = startApp(context.get(Application, kMain));
-  await request.GET("/_/sync/data").send();
-  await (await localUserData()).delete();
-
-  const faker = new ResultFaker({ timeStamp: now.getTime() });
-  const results = [faker.nextResult(), faker.nextResult()];
-  await request
-    .POST("/_/desktop/import")
-    .type("application/octet-stream")
-    .send(toFile(results));
-
-  const response = await request.GET("/_/sync/data").send();
-  const exported = [...parseFile(new Uint8Array(await response.body.buffer()))];
-  deepEqual(
-    exported.map((r) => r.timeStamp),
-    results.map((r) => r.timeStamp),
-  );
 });
