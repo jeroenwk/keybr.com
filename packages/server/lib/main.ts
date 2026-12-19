@@ -3,8 +3,10 @@ import { Application } from "@fastr/core";
 import { Container } from "@fastr/invert";
 import { Manifest } from "@keybr/assets";
 import { ConfigModule, Env } from "@keybr/config";
+import { createSchema } from "@keybr/database";
 import { Logger } from "@keybr/logger";
 import { Game } from "@keybr/multiplayer-server";
+import Knex from "knex";
 import { ApplicationModule, kGame, kMain } from "./app/index.ts";
 import { ServerModule } from "./server/module.ts";
 import { Service } from "./server/service.ts";
@@ -22,11 +24,25 @@ if (cluster.isPrimary) {
     canonicalUrl: container.get("canonicalUrl"),
   });
   process.title = "keybr master process";
-  fork({ args: ["http"] });
-  fork({ args: ["http"] });
-  fork({ args: ["http"] });
-  fork({ args: ["http"] });
-  fork({ args: ["ws"] });
+  // Desktop mode: create the database on first run and use fewer workers.
+  const desktop = process.env.KEYBR_DESKTOP === "1";
+  const start = () => {
+    for (let i = 0; i < (desktop ? 1 : 4); i++) {
+      fork({ args: ["http"] });
+    }
+    fork({ args: ["ws"] });
+  };
+  if (desktop) {
+    const knex = container.get(Knex);
+    createSchema(knex)
+      .then(() => knex.destroy())
+      .then(start, (err) => {
+        Logger.error("Cannot create database schema", err);
+        process.exit(1);
+      });
+  } else {
+    start();
+  }
 } else {
   const container = makeContainer();
   const service = container.get(Service);

@@ -1,0 +1,90 @@
+{
+  "name": "keybr-desktop",
+  "productName": "keybr",
+  "version": "1.0.0",
+  "private": true,
+  "description": "keybr.com typing tutor as an offline, ad-free desktop app",
+  "author": "keybr desktop",
+  "license": "AGPL-3.0",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.keybr.desktop",
+    "productName": "keybr",
+    "directories": {
+      "output": "dist",
+      "buildResources": "resources"
+    },
+    "files": [
+      "main.cjs",
+      "resources/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../root",
+        "to": "keybr",
+        "filter": [
+          "index.js",
+          "_config.js",
+          "package.json",
+          "lib/**/*",
+          "public/**/*",
+          "!**/*.map",
+          "!lib/keybr.js"
+        ]
+      }
+    ],
+    "icon": "resources/icon.png",
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Education",
+      "maintainer": "keybr desktop",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.education",
+      "identity": "-",
+      "hardenedRuntime": false
+    }
+  },
+  "homepage": "https://github.com/jeroenwk/keybr.com",
+  "desktopName": "keybr.desktop"
+}
