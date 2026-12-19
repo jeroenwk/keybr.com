@@ -17,6 +17,8 @@ const {
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
 const online = require("./online.cjs");
 const { openProgress } = require("./progress.cjs");
@@ -27,9 +29,15 @@ const PORT = Number(process.env.KEYBR_PORT) || 47821; // Overridable for tests.
 const PORT_WS = PORT + 1;
 const ORIGIN = `http://localhost:${PORT}`;
 
+if (process.env.KEYBR_USER_DATA) {
+  // Test hook: keep the app's data and settings in another folder.
+  app.setPath("userData", process.env.KEYBR_USER_DATA);
+}
+
 let server = null;
 let mainWindow = null;
 let quitting = false;
+let restarting = false;
 let serverReady = false;
 let syncing = false;
 let closeSyncDone = false;
@@ -75,6 +83,43 @@ function nodeExecutable() {
   return process.execPath;
 }
 
+// Desktop app settings, kept in the app's data folder.
+function settingsFile() {
+  return path.join(app.getPath("userData"), "desktop-settings.json");
+}
+
+function loadSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function saveSettings(settings) {
+  fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
+}
+
+/**
+ * Server mode: other computers on the local network can use this keybr,
+ * signed in to this app's account, by opening one of `networkUrls()`.
+ */
+function isShared() {
+  return loadSettings().shareOnNetwork === true;
+}
+
+function networkUrls() {
+  const urls = [];
+  for (const addresses of Object.values(os.networkInterfaces())) {
+    for (const { family, address, internal } of addresses ?? []) {
+      if (!internal && (family === "IPv4" || family === 4)) {
+        urls.push(`http://${address}:${PORT}/`);
+      }
+    }
+  }
+  return urls;
+}
+
 function startServer() {
   const dataDir = path.join(app.getPath("userData"), "data");
   fs.mkdirSync(dataDir, { recursive: true });
@@ -88,14 +133,15 @@ function startServer() {
     NODE_ENV: "production",
     KEYBR_DESKTOP: "1",
     APP_URL: `${ORIGIN}/`,
-    COOKIE_DOMAIN: "localhost",
+    COOKIE_DOMAIN: "", // Host-only: also at the network address, when shared.
     COOKIE_SECURE: "false",
     DATA_DIR: dataDir,
     DATABASE_CLIENT: "sqlite",
     DATABASE_FILENAME: path.join(dataDir, "database.sqlite"),
-    // Loopback only: not reachable from the network, and Windows Firewall
-    // does not ask for (admin) permission to allow it.
-    SERVER_HOST: "127.0.0.1",
+    // Loopback only, unless shared: then not reachable from the network, and
+    // Windows Firewall does not ask for (admin) permission to allow it.
+    // Empty: all network interfaces.
+    SERVER_HOST: isShared() ? "" : "127.0.0.1",
     SERVER_PORT: String(PORT),
     SERVER_PORT_WS: String(PORT_WS),
     MAIL_DOMAIN: "localhost",
@@ -111,7 +157,7 @@ function startServer() {
   });
   server.on("exit", (code) => {
     server = null;
-    if (!quitting) {
+    if (!quitting && !restarting) {
       dialog.showErrorBox(
         "keybr",
         `The local keybr server stopped unexpectedly (code ${code}).\n` +
@@ -126,6 +172,95 @@ function stopServer() {
   if (server) {
     server.kill();
     server = null;
+  }
+}
+
+// Resolves once nothing accepts connections on the port any more.
+function waitForPortFree(port, timeoutMs = 15000) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const attempt = () => {
+      const socket = net.connect({ host: "127.0.0.1", port });
+      socket.once("connect", () => {
+        socket.destroy();
+        if (Date.now() - started > timeoutMs) {
+          reject(new Error("The local keybr server did not stop in time."));
+        } else {
+          setTimeout(attempt, 200);
+        }
+      });
+      socket.once("error", () => resolve());
+    };
+    attempt();
+  });
+}
+
+// Restarts the local server, e.g. to listen on other network interfaces.
+async function restartServer() {
+  restarting = true;
+  serverReady = false;
+  buildMenu(); // No changes to sharing while restarting.
+  try {
+    const old = server;
+    if (old) {
+      const exited = new Promise((resolve) => old.once("exit", resolve));
+      stopServer();
+      await exited;
+    }
+    await waitForPortFree(PORT);
+    await waitForPortFree(PORT_WS);
+    startServer();
+    await waitForServer();
+    serverReady = true;
+  } finally {
+    restarting = false;
+  }
+}
+
+async function setShared(shared) {
+  saveSettings({ ...loadSettings(), shareOnNetwork: shared });
+  try {
+    await restartServer();
+    buildMenu(); // Enable the checkbox again.
+    mainWindow?.reload();
+  } catch (err) {
+    dialog.showErrorBox("keybr", String(err.message || err));
+    app.quit();
+    return;
+  }
+  if (shared) showNetworkAddress();
+}
+
+function showNetworkAddress() {
+  if (mainWindow == null || mainWindow.isDestroyed()) return;
+  const urls = networkUrls();
+  if (!isShared()) {
+    dialog.showMessageBox(mainWindow, {
+      type: "info",
+      message: "keybr is not shared",
+      detail:
+        'Turn on Share → "Share on Local Network" to use keybr from other ' +
+        "computers on your network.",
+    });
+  } else if (urls.length === 0) {
+    dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      message: "This computer is not connected to a network",
+      detail:
+        "keybr is shared, but there is no network address to open it at. " +
+        "Connect to a network, then look again.",
+    });
+  } else {
+    dialog.showMessageBox(mainWindow, {
+      type: "info",
+      message: "keybr is shared on your local network",
+      detail:
+        "On another computer on the same network, open this address in a " +
+        `web browser:\n\n${urls.join("\n")}\n\n` +
+        "It uses this app's account: lessons typed there are saved here, " +
+        "and synced with keybr.com from this app. Keep this app open while " +
+        "others use it. Anyone on the network can open it while sharing is on.",
+    });
   }
 }
 
@@ -235,6 +370,23 @@ function buildMenu() {
       ],
     },
     { role: "editMenu" },
+    {
+      label: "Share",
+      submenu: [
+        {
+          label: "Share on Local Network",
+          type: "checkbox",
+          checked: isShared(),
+          enabled: serverReady,
+          click: (item) => setShared(item.checked),
+        },
+        {
+          label: "Show Network Address…",
+          enabled: isShared(),
+          click: () => showNetworkAddress(),
+        },
+      ],
+    },
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -367,6 +519,7 @@ async function main() {
   try {
     await waitForServer();
     serverReady = true;
+    buildMenu(); // Sharing can be changed now.
     setupAutoSync();
     mainWindow?.loadURL(`${ORIGIN}/`);
   } catch (err) {

@@ -70,20 +70,40 @@ export function getDesktopBridge(): DesktopBridge | null {
 
 export function DesktopAccountPage({
   bridge,
+  shared = false,
 }: {
   readonly bridge: DesktopBridge | null;
+  /** Opened from another computer on the local network. */
+  readonly shared?: boolean;
 }): ReactNode {
   return (
     <Article>
       <h1>Account</h1>
-      <FieldSet legend="This computer">
-        <Para>
-          Your typing data and settings are stored on this computer, in the
-          keybr app. Everything works without an internet connection.
-        </Para>
-      </FieldSet>
+      {shared ? (
+        <FieldSet legend="Shared keybr">
+          <Para>
+            This keybr is shared from another computer on your network, and you
+            are using its account. Your typing data and settings are stored on
+            that computer, in the keybr app.
+          </Para>
+        </FieldSet>
+      ) : (
+        <FieldSet legend="This computer">
+          <Para>
+            Your typing data and settings are stored on this computer, in the
+            keybr app. Everything works without an internet connection.
+          </Para>
+        </FieldSet>
+      )}
       {bridge != null ? (
         <OnlineAccount bridge={bridge} />
+      ) : shared ? (
+        <FieldSet legend="keybr.com online account">
+          <Para>
+            The link with keybr.com is managed in the keybr app on the computer
+            that shares it. Your lessons are synced from there.
+          </Para>
+        </FieldSet>
       ) : (
         <FieldSet legend="keybr.com online account">
           <Para>Open this page in the keybr desktop app to connect it.</Para>

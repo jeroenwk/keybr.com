@@ -1,6 +1,6 @@
 import { body, controller, http, pathParam } from "@fastr/controller";
 import { Context } from "@fastr/core";
-import { BadRequestError, NotFoundError } from "@fastr/errors";
+import { BadRequestError, ForbiddenError, NotFoundError } from "@fastr/errors";
 import { injectable } from "@fastr/invert";
 import { type RouterState } from "@fastr/middleware-router";
 import { HighScoresFactory } from "@keybr/highscores";
@@ -10,6 +10,7 @@ import { type Result } from "@keybr/result";
 import { formatMessage, parseFile, parseMessage } from "@keybr/result-io";
 import { UserDataFactory } from "@keybr/result-userdata";
 import { type AuthState, pProfileOwner } from "../auth/index.ts";
+import { isDesktop, isLocalRequest } from "../desktop.ts";
 
 @injectable()
 @controller()
@@ -66,8 +67,13 @@ export class Controller {
     ctx: Context<RouterState & AuthState>,
     @body.binary(null, { maxLength: 512 * 1048576 }) value: Buffer,
   ) {
-    if (process.env.KEYBR_DESKTOP !== "1") {
+    if (!isDesktop()) {
       throw new NotFoundError();
+    }
+    if (!isLocalRequest(ctx)) {
+      // Only the desktop app itself syncs, not other computers on the local
+      // network when the app is shared.
+      throw new ForbiddenError();
     }
     const { id } = ctx.state.requireUser();
     const userData = this.userData.load(new PublicId(id!));

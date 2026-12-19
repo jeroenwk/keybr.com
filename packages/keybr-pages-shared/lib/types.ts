@@ -32,6 +32,12 @@ export type PageData = {
    * Serialized user settings.
    */
   readonly settings: unknown | null;
+  /**
+   * Whether the page is served by the keybr desktop app to another computer
+   * on the local network. Such visitors use the app's account, which is
+   * managed in the app itself.
+   */
+  readonly shared?: boolean;
 };
 
 export type UserDetails = {

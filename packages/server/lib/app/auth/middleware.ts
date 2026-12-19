@@ -28,7 +28,8 @@ async function makeAuthState(
     user = await User.findById(userId);
   }
   if (user == null && process.env.KEYBR_DESKTOP === "1") {
-    // Desktop app: there is a single local account which is always signed in.
+    // Desktop app: there is a single local account which is always signed in,
+    // also for other computers on the local network when the app is shared.
     user = await User.login(desktopUserEmail);
   }
   const publicUser = User.toPublicUser(user, sessionId);

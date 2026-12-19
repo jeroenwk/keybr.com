@@ -9,7 +9,11 @@ import { DesktopAccountPage, getDesktopBridge } from "./DesktopAccountPage.tsx";
 import { SignInSection } from "./SignInSection.tsx";
 
 export function AccountPage() {
-  const { user, publicUser } = usePageData();
+  const { user, publicUser, shared } = usePageData();
+  if (shared) {
+    // Desktop app, opened from another computer on the local network.
+    return <DesktopAccountPage bridge={null} shared={true} />;
+  }
   if (getDesktopBridge() != null) {
     // Desktop app: a local account, optionally linked to keybr.com.
     return <DesktopAccountPage bridge={getDesktopBridge()} />;

@@ -1,7 +1,12 @@
 import { controller, http, pathParam, use } from "@fastr/controller";
-import { Context } from "@fastr/core";
+import {
+  Context,
+  type HandlerObject,
+  type Middleware,
+  type Next,
+} from "@fastr/core";
 import { inject, injectable } from "@fastr/invert";
-import { CanonicalHandler } from "@fastr/middleware-canonical";
+import { canonical } from "@fastr/middleware-canonical";
 import { type RouterState } from "@fastr/middleware-router";
 import { defaultLocale, loadIntl, PreferredLocaleContext } from "@keybr/intl";
 import { Shell, View } from "@keybr/pages-server";
@@ -15,7 +20,26 @@ import { SettingsDatabase } from "@keybr/settings-database";
 import { staticTheme, ThemeContext, ThemePrefs } from "@keybr/themes";
 import { type IntlShape, RawIntlProvider } from "react-intl";
 import { type AuthState } from "../auth/index.ts";
+import { isDesktop, isSharedVisitor } from "../desktop.ts";
 import { localePattern, pIntl, preferredLocale } from "./intl.ts";
+
+/**
+ * Redirects to the canonical URL, except in the desktop app, which is opened
+ * by host names other than its own (the computer's address on the local
+ * network) when it is shared.
+ */
+@injectable()
+export class CanonicalHandler implements HandlerObject {
+  readonly #middleware: Middleware;
+
+  constructor(@inject("canonicalUrl") canonicalUrl: string) {
+    this.#middleware = canonical(isDesktop() ? "*" : canonicalUrl);
+  }
+
+  handle(ctx: Context, next: Next): void | Promise<void> {
+    return this.#middleware(ctx, next);
+  }
+}
 
 @injectable()
 @controller()
@@ -195,6 +219,7 @@ export class Controller {
       user: user?.toDetails() ?? null,
       publicUser,
       settings: settings?.toJSON() ?? null,
+      ...(isSharedVisitor(ctx) ? { shared: true } : null),
     };
   }
 

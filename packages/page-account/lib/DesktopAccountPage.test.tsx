@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { FakeIntlProvider } from "@keybr/intl";
 import { fireEvent, render } from "@testing-library/react";
-import { equal, isNotNull } from "rich-assert";
+import { equal, isNotNull, isNull } from "rich-assert";
 import {
   describeSync,
   DesktopAccountPage,
@@ -56,6 +56,22 @@ test("outside of the desktop app", () => {
   );
 
   isNotNull(
+    r.queryByText("Open this page in the keybr desktop app", { exact: false }),
+  );
+
+  r.unmount();
+});
+
+test("opened from another computer, when the app is shared", () => {
+  const r = render(
+    <FakeIntlProvider>
+      <DesktopAccountPage bridge={null} shared={true} />
+    </FakeIntlProvider>,
+  );
+
+  isNotNull(r.queryByText("shared from another computer", { exact: false }));
+  isNotNull(r.queryByText("managed in the keybr app", { exact: false }));
+  isNull(
     r.queryByText("Open this page in the keybr desktop app", { exact: false }),
   );
 
