@@ -76,3 +76,25 @@ export class AiEffort implements EnumItem {
     return this.id;
   }
 }
+
+/** What the stories are about. */
+export const storyThemes = [
+  "science",
+  "biology",
+  "nature",
+  "history",
+  "travel",
+  "sports",
+  "daily-life",
+  "adventure",
+  "fable",
+  "fairy-tale",
+  "fantasy",
+  "science-fiction",
+  "mystery",
+  "thriller",
+  "romance",
+  "humor",
+] as const;
+
+export type StoryTheme = (typeof storyThemes)[number];

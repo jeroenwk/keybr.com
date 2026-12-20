@@ -29,7 +29,7 @@ export function AiStoryGate({
   const { settings, updateSettings } = useSettings();
   const { setView } = useView(views);
   const state = useSyncExternalStore(stories.subscribe, stories.getState);
-  const { available, needed } = lesson.countLetters(lesson.update(keyStatsMap));
+  const { unlocked, needed } = lesson.countLetters(lesson.update(keyStatsMap));
 
   const settingsButton = (
     <Field>
@@ -46,14 +46,14 @@ export function AiStoryGate({
     </Field>
   );
 
-  if (available < needed) {
+  if (unlocked < needed) {
     return (
       <div className={styles.root}>
         <Para>
           <FormattedMessage
             id="practice.aiStory.lockedLetters"
-            defaultMessage="You can use {available} letters now. A story that makes sense needs at least {needed}. Unlock more letters with the guided lessons, or allow extra letters in the settings."
-            values={{ available, needed }}
+            defaultMessage="You have {unlocked} unlocked letters. A story that makes sense needs at least {needed}. Unlock more letters with the guided lessons, or allow more locked letters in the settings."
+            values={{ unlocked, needed }}
           />
         </Para>
         <FieldList>

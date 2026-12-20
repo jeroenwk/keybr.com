@@ -70,7 +70,7 @@ test("wait for a story", async () => {
 
 test("not enough letters", () => {
   const { calls, r, text } = setup(10);
-  includes(text(), "You can use 6 letters");
+  includes(text(), "You have 6 unlocked letters");
   isNotNull(r.queryByText("Guided lessons"));
   isNull(calls[0] ?? null);
   r.unmount();

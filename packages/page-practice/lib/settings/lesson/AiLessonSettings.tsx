@@ -6,6 +6,8 @@ import {
   AiServer,
   lessonProps,
   plainLetters,
+  type StoryTheme,
+  storyThemes,
 } from "@keybr/lesson";
 import { useSettings } from "@keybr/settings";
 import {
@@ -22,7 +24,9 @@ import {
 import { type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { AiKeyProp } from "./AiKeyProp.tsx";
+import * as styles from "./AiLessonSettings.module.less";
 import { AiStoryPreview } from "./AiStoryPreview.tsx";
+import { HighlightSentenceProp } from "./HighlightSentenceProp.tsx";
 import { TargetSpeedProp } from "./TargetSpeedProp.tsx";
 
 export function AiLessonSettings({
@@ -57,11 +61,14 @@ export function AiLessonSettings({
         })}
       >
         <SizeProp />
-        <ExtraLettersProp />
+        <AgeProp />
+        <ThemesProp />
+        <MaxLockedProp />
         <TextProcessing />
         {[...lesson.model.language.alphabet].some(isAccented) && (
           <PlainAccentsProp />
         )}
+        <HighlightSentenceProp />
         <ReviewProp />
         <TargetSpeedProp />
       </FieldSet>
@@ -190,40 +197,83 @@ function SizeProp(): ReactNode {
   );
 }
 
-function ExtraLettersProp(): ReactNode {
-  const { formatNumber } = useIntlNumbers();
+function TextProcessing(): ReactNode {
+  const { formatMessage } = useIntl();
   const { settings, updateSettings } = useSettings();
-  const { extraLetters } = lessonProps.ai;
+  return (
+    <FieldList>
+      <Field>
+        <CheckBox
+          checked={settings.get(lessonProps.ai.lettersOnly)}
+          label={formatMessage({
+            id: "t_Remove_punctuation_characters",
+            defaultMessage: "Remove punctuation characters",
+          })}
+          title={formatMessage({
+            id: "settings.customTextLettersOnly.description",
+            defaultMessage:
+              "Remove punctuation from the text to make it simpler to type.",
+          })}
+          onChange={(value) => {
+            updateSettings(settings.set(lessonProps.ai.lettersOnly, value));
+          }}
+        />
+      </Field>
+      <Field>
+        <CheckBox
+          checked={settings.get(lessonProps.ai.lowercase)}
+          label={formatMessage({
+            id: "t_Transform_to_lowercase",
+            defaultMessage: "Transform to lowercase",
+          })}
+          title={formatMessage({
+            id: "settings.customTextLowercase.description",
+            defaultMessage:
+              "Transform all text to lower case to make it simpler to type.",
+          })}
+          onChange={(value) => {
+            updateSettings(settings.set(lessonProps.ai.lowercase, value));
+          }}
+        />
+      </Field>
+    </FieldList>
+  );
+}
+
+function MaxLockedProp(): ReactNode {
+  const { formatPercents } = useIntlNumbers();
+  const { settings, updateSettings } = useSettings();
+  const { maxLocked } = lessonProps.ai;
   return (
     <>
       <FieldList>
         <Field>
           <FormattedMessage
-            id="t_Extra_letters:"
-            defaultMessage="Extra letters:"
+            id="t_Maximum_locked_letters:"
+            defaultMessage="Maximum locked letters:"
           />
         </Field>
         <Field>
           <Range
             size={16}
-            min={extraLetters.min}
-            max={extraLetters.max}
+            min={maxLocked.min * 100}
+            max={maxLocked.max * 100}
             step={1}
-            value={settings.get(extraLetters)}
+            value={Math.round(settings.get(maxLocked) * 100)}
             onChange={(value) => {
-              updateSettings(settings.set(extraLetters, value));
+              updateSettings(settings.set(maxLocked, value / 100));
             }}
           />
         </Field>
         <Field>
-          <Value value={formatNumber(settings.get(extraLetters))} />
+          <Value value={formatPercents(settings.get(maxLocked))} />
         </Field>
       </FieldList>
       <Explainer>
         <Description>
           <FormattedMessage
-            id="settings.aiExtraLetters.description"
-            defaultMessage="Allow this many letters that are still locked, the next ones that you are going to unlock. They have their own color in the text. It makes the stories better when you have only a few letters."
+            id="settings.aiMaxLocked.description"
+            defaultMessage="How many of all the letters in a story can be letters that you have not unlocked yet. They have their own color in the text. A few percent already makes the stories much better when you have only a few letters."
           />
         </Description>
       </Explainer>
@@ -231,9 +281,128 @@ function ExtraLettersProp(): ReactNode {
   );
 }
 
-function isAccented(codePoint: number): boolean {
-  const char = String.fromCodePoint(codePoint);
-  return plainLetters(char) !== char;
+function AgeProp(): ReactNode {
+  const { formatNumber } = useIntlNumbers();
+  const { settings, updateSettings } = useSettings();
+  const { age } = lessonProps.ai;
+  return (
+    <FieldList>
+      <Field>
+        <FormattedMessage
+          id="t_Age_of_the_reader:"
+          defaultMessage="Age of the reader:"
+        />
+      </Field>
+      <Field>
+        <Range
+          size={16}
+          min={age.min}
+          max={age.max}
+          step={1}
+          value={settings.get(age)}
+          onChange={(value) => {
+            updateSettings(settings.set(age, value));
+          }}
+        />
+      </Field>
+      <Field>
+        <Value value={formatNumber(settings.get(age))} />
+      </Field>
+    </FieldList>
+  );
+}
+
+function ThemesProp(): ReactNode {
+  const { formatMessage } = useIntl();
+  const { settings, updateSettings } = useSettings();
+  const themes = settings.get(lessonProps.ai.themes);
+  const names: { readonly [theme in StoryTheme]: string } = {
+    "science": formatMessage({
+      id: "t_theme_Science",
+      defaultMessage: "Science",
+    }),
+    "biology": formatMessage({
+      id: "t_theme_Biology",
+      defaultMessage: "Biology",
+    }),
+    "nature": formatMessage({ id: "t_theme_Nature", defaultMessage: "Nature" }),
+    "history": formatMessage({
+      id: "t_theme_History",
+      defaultMessage: "History",
+    }),
+    "travel": formatMessage({ id: "t_theme_Travel", defaultMessage: "Travel" }),
+    "sports": formatMessage({ id: "t_theme_Sports", defaultMessage: "Sports" }),
+    "daily-life": formatMessage({
+      id: "t_theme_Daily_life",
+      defaultMessage: "Daily life",
+    }),
+    "adventure": formatMessage({
+      id: "t_theme_Adventure",
+      defaultMessage: "Adventure",
+    }),
+    "fable": formatMessage({ id: "t_theme_Fable", defaultMessage: "Fable" }),
+    "fairy-tale": formatMessage({
+      id: "t_theme_Fairy_tale",
+      defaultMessage: "Fairy tale",
+    }),
+    "fantasy": formatMessage({
+      id: "t_theme_Fantasy",
+      defaultMessage: "Fantasy",
+    }),
+    "science-fiction": formatMessage({
+      id: "t_theme_Science_fiction",
+      defaultMessage: "Science fiction",
+    }),
+    "mystery": formatMessage({
+      id: "t_theme_Mystery",
+      defaultMessage: "Mystery",
+    }),
+    "thriller": formatMessage({
+      id: "t_theme_Thriller",
+      defaultMessage: "Thriller",
+    }),
+    "romance": formatMessage({
+      id: "t_theme_Romance",
+      defaultMessage: "Romance",
+    }),
+    "humor": formatMessage({ id: "t_theme_Humor", defaultMessage: "Humor" }),
+  };
+  return (
+    <>
+      <FieldList>
+        <Field>
+          <FormattedMessage id="t_Themes:" defaultMessage="Themes:" />
+        </Field>
+      </FieldList>
+      <div className={styles.themes}>
+        {storyThemes.map((theme) => (
+          <CheckBox
+            key={theme}
+            label={names[theme]}
+            checked={themes.includes(theme)}
+            onChange={(checked) => {
+              updateSettings(
+                settings.set(
+                  lessonProps.ai.themes,
+                  storyThemes.filter((item) =>
+                    item === theme ? checked : themes.includes(item),
+                  ),
+                ),
+              );
+            }}
+          />
+        ))}
+      </div>
+      <Explainer>
+        <Description>
+          <FormattedMessage
+            id="settings.aiThemes.description"
+            defaultMessage="Each story has one of the selected themes. If you select nothing, then a story can be about anything."
+          />
+        </Description>
+      </Explainer>
+    </>
+  );
 }
 
 function ReviewProp(): ReactNode {
@@ -300,45 +469,7 @@ function PlainAccentsProp(): ReactNode {
   );
 }
 
-function TextProcessing(): ReactNode {
-  const { formatMessage } = useIntl();
-  const { settings, updateSettings } = useSettings();
-  return (
-    <FieldList>
-      <Field>
-        <CheckBox
-          checked={settings.get(lessonProps.ai.lettersOnly)}
-          label={formatMessage({
-            id: "t_Remove_punctuation_characters",
-            defaultMessage: "Remove punctuation characters",
-          })}
-          title={formatMessage({
-            id: "settings.customTextLettersOnly.description",
-            defaultMessage:
-              "Remove punctuation from the text to make it simpler to type.",
-          })}
-          onChange={(value) => {
-            updateSettings(settings.set(lessonProps.ai.lettersOnly, value));
-          }}
-        />
-      </Field>
-      <Field>
-        <CheckBox
-          checked={settings.get(lessonProps.ai.lowercase)}
-          label={formatMessage({
-            id: "t_Transform_to_lowercase",
-            defaultMessage: "Transform to lowercase",
-          })}
-          title={formatMessage({
-            id: "settings.customTextLowercase.description",
-            defaultMessage:
-              "Transform all text to lower case to make it simpler to type.",
-          })}
-          onChange={(value) => {
-            updateSettings(settings.set(lessonProps.ai.lowercase, value));
-          }}
-        />
-      </Field>
-    </FieldList>
-  );
+function isAccented(codePoint: number): boolean {
+  const char = String.fromCodePoint(codePoint);
+  return plainLetters(char) !== char;
 }

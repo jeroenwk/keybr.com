@@ -19,6 +19,10 @@ const request: StoryRequest = {
   punctuation: false,
   plainAccents: false,
   review: false,
+  locked: "émcd",
+  maxLocked: 0,
+  age: 30,
+  themes: [],
   words: ["tout", "sont"],
   previous: [],
 };
@@ -54,8 +58,8 @@ test("ask to correct the wrong words", async () => {
   const { calls, chat } = fakeChat(`${good} Le chat dort.`, good);
   equal(await writeStory(request, chat, words), good);
   equal(calls.length, 2);
-  includes(calls[1][3].content, "- chat: has the forbidden c, h\n");
-  includes(calls[1][3].content, "- dort: has the forbidden d\n");
+  includes(calls[1][3].content, "- chat: has the locked c, h\n");
+  includes(calls[1][3].content, "- dort: has the locked d\n");
 });
 
 test("leave out the sentences that stay wrong", async () => {
@@ -171,4 +175,41 @@ test("return the story if the review or the rewrite fails", async () => {
     ),
     good,
   );
+});
+
+test("allow some locked letters", async () => {
+  const some = { ...request, maxLocked: 0.1 };
+  const bad = `${good} Bob fume chez Zoé, bof.`;
+  const { calls, chat } = fakeChat(bad, `${good} Le chat est ici.`);
+  equal(await writeStory(some, chat, words), `${good} Le chat est ici.`);
+  includes(calls[0][1].content, "At most 10% of all the letters");
+  includes(calls[0][1].content, "about 9 letters");
+  includes(calls[0][1].content, "preferably these: é m c d.");
+  includes(
+    calls[1][3].content,
+    "The story has 11% locked letters, at most 10%",
+  );
+  // Only as many sentences are left out as needed.
+  equal(
+    await writeStory(
+      some,
+      fakeChat(
+        `${good} Le chat est ici. Bob fume chez Zoé, bof.`,
+        `${good} Le chat est ici. Bob fume chez Zoé, bof.`,
+      ).chat,
+      words,
+    ),
+    `${good} Le chat est ici.`,
+  );
+});
+
+test("age and theme", async () => {
+  const { calls, chat } = fakeChat(good);
+  await writeStory(
+    { ...request, age: 8, themes: ["science-fiction"] },
+    chat,
+    words,
+  );
+  includes(calls[0][1].content, "The reader is 8 years old");
+  includes(calls[0][1].content, "The theme is: science fiction.");
 });

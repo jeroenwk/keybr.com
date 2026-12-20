@@ -17,6 +17,7 @@ import {
 } from "@keybr/widget";
 import { type ReactNode } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { HighlightSentenceProp } from "./HighlightSentenceProp.tsx";
 import { LessonLengthProp } from "./LessonLengthProp.tsx";
 import { TargetSpeedProp } from "./TargetSpeedProp.tsx";
 
@@ -70,6 +71,7 @@ export function BooksLessonSettings({
         />
         <Spacer size={3} />
         <BookTextProcessing />
+        <HighlightSentenceProp />
         <TargetSpeedProp />
         <LessonLengthProp />
       </FieldSet>

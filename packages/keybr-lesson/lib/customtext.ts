@@ -8,11 +8,14 @@ import { Lesson } from "./lesson.ts";
 import { lessonProps } from "./settings.ts";
 import { Target } from "./target.ts";
 import { generateFragment } from "./text/fragment.ts";
+import { findLastWords, findSentenceEnds } from "./text/sentences.ts";
 import { randomWords, uniqueWords, wordSequence } from "./text/words.ts";
 
 export class CustomTextLesson extends Lesson {
   readonly wordList: readonly string[];
   wordIndex = 0;
+  #lastWords: ReadonlySet<number> | null = null;
+  #sentenceEnds: readonly number[] = [];
 
   constructor(settings: Settings, keyboard: Keyboard, model: PhoneticModel) {
     super(settings, keyboard, model);
@@ -28,7 +31,35 @@ export class CustomTextLesson extends Lesson {
   }
 
   override generate(lessonKeys: LessonKeys, rng: RNGStream) {
-    return generateFragment(this.settings, this.#makeWordGenerator(rng));
+    const { length } = this.wordList;
+    const firstWord = this.wordIndex < length ? this.wordIndex : 0;
+    const fragment = generateFragment(
+      this.settings,
+      this.#makeWordGenerator(rng),
+    );
+    this.#sentenceEnds =
+      this.settings.get(lessonProps.highlightSentence) &&
+      !this.settings.get(lessonProps.customText.randomize)
+        ? findSentenceEnds(
+            fragment,
+            firstWord,
+            length,
+            (this.#lastWords ??= this.#findLastWords()),
+          )
+        : [];
+    return fragment;
+  }
+
+  override get sentenceEnds() {
+    return this.#sentenceEnds;
+  }
+
+  #findLastWords() {
+    return findLastWords(
+      this.settings.get(lessonProps.customText.content).split(/\n\s*\n/),
+      this.#makeFilter(),
+      /* emptyLength= */ 0,
+    );
   }
 
   #makeWordGenerator(rng: RNGStream) {
@@ -42,6 +73,10 @@ export class CustomTextLesson extends Lesson {
 
   #getWordList() {
     const content = this.settings.get(lessonProps.customText.content);
+    return this.#makeFilter()(content).split(/\s+/);
+  }
+
+  #makeFilter() {
     const lettersOnly = this.settings.get(lessonProps.customText.lettersOnly);
     const lowercase = this.settings.get(lessonProps.customText.lowercase);
     const codePoints = new Set(this.codePoints);
@@ -52,10 +87,12 @@ export class CustomTextLesson extends Lesson {
         }
       }
     }
-    let text = filterText(content, codePoints);
-    if (lowercase) {
-      text = this.model.language.lowerCase(text);
-    }
-    return text.split(/\s+/);
+    return (content: string) => {
+      let text = filterText(content, codePoints);
+      if (lowercase) {
+        text = this.model.language.lowerCase(text);
+      }
+      return text;
+    };
   }
 }

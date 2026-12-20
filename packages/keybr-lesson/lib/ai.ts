@@ -9,7 +9,7 @@ import { GuidedLesson } from "./guided.ts";
 import { type LessonKey, type LessonKeys } from "./key.ts";
 import { LetterSet, plainLetters } from "./letterset.ts";
 import { lessonProps } from "./settings.ts";
-import { type Stories, type StoryRequest } from "./stories.ts";
+import { splitSentences, type Stories, type StoryRequest } from "./stories.ts";
 
 /**
  * Little stories written by an AI model, with only the letters which are
@@ -30,6 +30,7 @@ export class AiLesson extends GuidedLesson {
   readonly #stories: Stories;
   readonly #words: WordList;
   #text: StyledText = "...";
+  #sentenceEnds: readonly number[] = [];
 
   constructor(
     settings: Settings,
@@ -62,33 +63,36 @@ export class AiLesson extends GuidedLesson {
   }
 
   /**
-   * How many letters can be used, the extra ones included,
-   * and how many are needed for a story.
+   * How many letters are unlocked, and how many are needed for a story.
+   *
+   * Fewer letters are needed if a story can have locked letters as well, and
+   * no letters at all if it can have as many as any ordinary text has.
    */
   countLetters(lessonKeys: LessonKeys): {
-    readonly available: number;
+    readonly unlocked: number;
     readonly needed: number;
   } {
-    let letters = this.#allowedLetters(lessonKeys);
-    const available = [...letters].length;
-    let needed = available;
-    for (const key of lessonKeys.findExcludedKeys()) {
-      const letter = toLetters([key]);
-      if (letters.includes(letter)) {
-        continue;
-      }
-      if (this.#findWords(letters).length >= AiLesson.minWords) {
+    const maxLocked = this.settings.get(lessonProps.ai.maxLocked);
+    const unlocked = lessonKeys.findIncludedKeys();
+    const locked = lessonKeys.findExcludedKeys();
+    let needed = unlocked.length;
+    let letters = toLetters(unlocked);
+    const total = frequency([...unlocked, ...locked]);
+    while (locked.length > 0) {
+      const ordinary = frequency(locked) / total;
+      const minWords = AiLesson.minWords * (1 - maxLocked / ordinary);
+      if (this.#findWords(letters).length >= minWords) {
         break;
       }
-      letters += letter;
+      letters += toLetters([locked.shift()!]);
       needed += 1;
     }
-    return { available, needed };
+    return { unlocked: unlocked.length, needed };
   }
 
   makeRequest(lessonKeys: LessonKeys, rng: RNGStream): StoryRequest {
     const { settings } = this;
-    const letters = this.#allowedLetters(lessonKeys);
+    const letters = toLetters(lessonKeys.findIncludedKeys());
     // The list is ordered by frequency. Take the most common words,
     // and some other words for variety.
     const all = this.#findWords(letters);
@@ -107,6 +111,10 @@ export class AiLesson extends GuidedLesson {
       language: this.model.language.id,
       size: settings.get(lessonProps.ai.size),
       letters,
+      locked: toLetters(lessonKeys.findExcludedKeys()),
+      maxLocked: settings.get(lessonProps.ai.maxLocked),
+      age: settings.get(lessonProps.ai.age),
+      themes: settings.get(lessonProps.ai.themes),
       focus: focused != null ? toLetters([focused]) : null,
       punctuation: !settings.get(lessonProps.ai.lettersOnly),
       plainAccents: this.#plainAccents,
@@ -116,21 +124,14 @@ export class AiLesson extends GuidedLesson {
     };
   }
 
-  /** The unlocked letters, and the next ones to be unlocked. */
-  #allowedLetters(lessonKeys: LessonKeys): string {
-    return toLetters([
-      ...lessonKeys.findIncludedKeys(),
-      ...lessonKeys
-        .findExcludedKeys()
-        .slice(0, this.settings.get(lessonProps.ai.extraLetters)),
-    ]);
+  override get sentenceEnds(): readonly number[] {
+    return this.settings.get(lessonProps.highlightSentence)
+      ? this.#sentenceEnds
+      : [];
   }
 
-  /**
-   * Makes a lesson text from a story.
-   * The letters that are still locked have their own style.
-   */
-  toLessonText(story: string, lessonKeys: LessonKeys): StyledText {
+  /** Makes the sentences of a lesson text from a story. */
+  #toSentences(story: string, isLocked: (char: string) => boolean): string[] {
     const { language } = this.model;
     const codePoints = new Set(this.codePoints);
     if (this.settings.get(lessonProps.ai.lettersOnly)) {
@@ -140,28 +141,50 @@ export class AiLesson extends GuidedLesson {
         }
       }
     }
-    let text = story.normalize();
-    if (this.#plainAccents) {
-      const allowed = new Set(this.#allowedLetters(lessonKeys));
-      text = [...text]
-        .map((c) => (allowed.has(language.lowerCase(c)) ? c : plainLetters(c)))
-        .join("");
-    }
-    // Lowercase first, a keyboard can have "é" but not "É".
-    if (this.settings.get(lessonProps.ai.lowercase)) {
-      text = language.lowerCase(text);
-    }
-    text = filterText(text, codePoints);
-    text = text.split(/\s+/).join(" ") || "...";
-    const locked = new Set(toLetters(lessonKeys.findExcludedKeys()));
+    return splitSentences(story.normalize())
+      .map((sentence) => {
+        let text = sentence;
+        if (this.#plainAccents) {
+          text = [...text]
+            .map((c) => (isLocked(c) ? plainLetters(c) : c))
+            .join("");
+        }
+        // Lowercase first, a keyboard can have "é" but not "É".
+        if (this.settings.get(lessonProps.ai.lowercase)) {
+          text = language.lowerCase(text);
+        }
+        return filterText(text, codePoints).split(/\s+/).join(" ");
+      })
+      .filter((sentence) => sentence !== "");
+  }
+
+  /**
+   * Makes a lesson text from a story.
+   * The letters that are still locked have their own style.
+   */
+  toLessonText(story: string, lessonKeys: LessonKeys): StyledText {
+    const { language } = this.model;
+    // Every letter that is not unlocked, also if it is not in the lessons.
+    const letterSet = new LetterSet({
+      letters: toLetters(lessonKeys.findIncludedKeys()),
+      plainAccents: false,
+    });
+    const isLocked = (char: string) =>
+      letterSet.isLocked(language.lowerCase(char));
+    const sentences = this.#toSentences(story, isLocked);
+    let end = -1;
+    this.#sentenceEnds = sentences.map(
+      (sentence) => (end += [...sentence].length + 1),
+    );
+    const text = sentences.join(" ") || "...";
     const spans: { text: string; locked: boolean }[] = [];
     for (const char of text) {
-      const isLocked = locked.has(language.lowerCase(char));
+      const locked = isLocked(char);
       const last = spans.at(-1);
-      if (last?.locked === isLocked) {
+      if (last?.locked === locked) {
         last.text += char;
       } else {
-        spans.push({ text: char, locked: isLocked });
+        spans.push({ text: char, locked });
       }
     }
     return spans.map(({ text, locked }) =>
@@ -180,6 +203,10 @@ export class AiLesson extends GuidedLesson {
     }
     return this.#text;
   }
+}
+
+function frequency(keys: readonly LessonKey[]): number {
+  return keys.reduce((sum, { letter }) => sum + letter.f, 0);
 }
 
 function toLetters(keys: readonly LessonKey[]): string {

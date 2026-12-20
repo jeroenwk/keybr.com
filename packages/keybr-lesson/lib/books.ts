@@ -15,6 +15,7 @@ import { Lesson } from "./lesson.ts";
 import { lessonProps } from "./settings.ts";
 import { Target } from "./target.ts";
 import { generateFragment } from "./text/fragment.ts";
+import { findLastWords, findSentenceEnds } from "./text/sentences.ts";
 import { wordSequence } from "./text/words.ts";
 
 export class BooksLesson extends Lesson {
@@ -24,6 +25,8 @@ export class BooksLesson extends Lesson {
   readonly paragraphIndex: number;
   readonly wordList: readonly string[];
   wordIndex = 0;
+  #lastWords: ReadonlySet<number> | null = null;
+  #sentenceEnds: readonly number[] = [];
 
   constructor(
     settings: Settings,
@@ -53,11 +56,45 @@ export class BooksLesson extends Lesson {
     return LessonKeys.includeAll(keyStatsMap, new Target(this.settings));
   }
 
+  override get sentenceEnds() {
+    return this.#sentenceEnds;
+  }
+
   override generate() {
-    return generateFragment(this.settings, wordSequence(this.wordList, this));
+    const { length } = this.wordList;
+    const firstWord = this.wordIndex < length ? this.wordIndex : 0;
+    const fragment = generateFragment(
+      this.settings,
+      wordSequence(this.wordList, this),
+    );
+    this.#sentenceEnds = this.settings.get(lessonProps.highlightSentence)
+      ? findSentenceEnds(
+          fragment,
+          firstWord,
+          length,
+          (this.#lastWords ??= this.#findLastWords()),
+        )
+      : [];
+    return fragment;
+  }
+
+  #findLastWords() {
+    const paragraphs = flattenContent(this.content);
+    return findLastWords(
+      [
+        ...paragraphs.slice(this.paragraphIndex),
+        ...paragraphs.slice(0, this.paragraphIndex),
+      ],
+      this.#makeFilter(),
+      /* emptyLength= */ 1,
+    );
   }
 
   #flattenContent(content: Content) {
+    return flattenContent(content).map(this.#makeFilter());
+  }
+
+  #makeFilter() {
     const lettersOnly = this.settings.get(lessonProps.books.lettersOnly);
     const lowercase = this.settings.get(lessonProps.books.lowercase);
     const codePoints = new Set(this.keyboard.getCodePoints());
@@ -68,12 +105,12 @@ export class BooksLesson extends Lesson {
         }
       }
     }
-    return flattenContent(content).map((paragraph) => {
+    return (paragraph: string) => {
       let text = filterText(paragraph, codePoints);
       if (lowercase) {
         text = this.model.language.lowerCase(text);
       }
       return text;
-    });
+    };
   }
 }

@@ -39,5 +39,13 @@ export abstract class Lesson {
 
   abstract update(keyStatsMap: KeyStatsMap): LessonKeys;
 
+  /**
+   * The end positions of the sentences in the last generated text, to highlight
+   * the current one, or an empty list if the sentences are not highlighted.
+   */
+  get sentenceEnds(): readonly number[] {
+    return [];
+  }
+
   abstract generate(lessonKeys: LessonKeys, rng: RNGStream): StyledText;
 }

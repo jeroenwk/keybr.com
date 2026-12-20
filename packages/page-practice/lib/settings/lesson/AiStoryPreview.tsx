@@ -38,7 +38,7 @@ export function AiStoryPreview({
     },
     [],
   );
-  const { lessonKeys, available, needed } = useMemo(() => {
+  const { lessonKeys, unlocked, needed } = useMemo(() => {
     const lessonKeys = lesson.update(
       makeKeyStatsMap(lesson.letters, lesson.filter(results)),
     );
@@ -75,12 +75,12 @@ export function AiStoryPreview({
       <div className={styles.root}>
         <KeySetRow lessonKeys={lessonKeys} />
         <CurrentKeyRow lessonKeys={lessonKeys} />
-        {available < needed ? (
+        {unlocked < needed ? (
           <Para>
             <FormattedMessage
               id="practice.aiStory.lockedLetters"
-              defaultMessage="You can use {available} letters now. A story that makes sense needs at least {needed}. Unlock more letters with the guided lessons, or allow extra letters in the settings."
-              values={{ available, needed }}
+              defaultMessage="You have {unlocked} unlocked letters. A story that makes sense needs at least {needed}. Unlock more letters with the guided lessons, or allow more locked letters in the settings."
+              values={{ unlocked, needed }}
             />
           </Para>
         ) : (

@@ -19,6 +19,7 @@ export function plainLetters(char: string): string {
 export class LetterSet {
   readonly #letters: Set<string>;
   readonly #plainAccents: boolean;
+  readonly #pattern: RegExp;
 
   constructor({
     letters,
@@ -30,6 +31,8 @@ export class LetterSet {
   }) {
     this.#letters = new Set(letters);
     this.#plainAccents = plainAccents;
+    // The marks are separate letters in some languages only.
+    this.#pattern = /\p{M}/u.test(letters) ? /[\p{L}\p{M}]/u : /\p{L}/u;
   }
 
   has(char: string): boolean {
@@ -38,6 +41,26 @@ export class LetterSet {
       (this.#plainAccents &&
         [...plainLetters(char)].every((c) => this.#letters.has(c)))
     );
+  }
+
+  /** Whether it is a letter, but not one of this set. */
+  isLocked(char: string): boolean {
+    return !this.has(char) && this.#pattern.test(char);
+  }
+
+  /** The number of locked letters relative to all letters, from 0 to 1. */
+  lockedShare(text: string): number {
+    let total = 0;
+    let locked = 0;
+    for (const char of text) {
+      if (this.isLocked(char)) {
+        locked += 1;
+        total += 1;
+      } else if (this.#pattern.test(char)) {
+        total += 1;
+      }
+    }
+    return total > 0 ? locked / total : 0;
   }
 
   hasAll(word: string): boolean {

@@ -26,6 +26,7 @@ import {
 } from "@keybr/textinput";
 import { type IInputEvent } from "@keybr/textinput-events";
 import { type CodePoint } from "@keybr/unicode";
+import { highlightSentence } from "./highlight.ts";
 import { type LastLesson } from "./last-lesson.ts";
 import { type Progress } from "./progress.ts";
 
@@ -84,7 +85,7 @@ export class LessonState {
       this.chronometer.start(event.timeStamp);
     }
     const feedback = this.textInput.onInput(event);
-    this.lines = this.textInput.lines;
+    this.lines = this.#highlight(this.textInput.lines);
     this.suffix = this.textInput.remaining.map(({ codePoint }) => codePoint);
     if (this.textInput.completed) {
       this.chronometer.stop(event.timeStamp);
@@ -96,8 +97,16 @@ export class LessonState {
   #reset(fragment: StyledText) {
     this.chronometer.reset();
     this.textInput = new TextInput(fragment, this.textInputSettings);
-    this.lines = this.textInput.lines;
+    this.lines = this.#highlight(this.textInput.lines);
     this.suffix = this.textInput.remaining.map(({ codePoint }) => codePoint);
+  }
+
+  #highlight(lines: LineList): LineList {
+    return highlightSentence(
+      lines,
+      this.textInput.pos,
+      this.lesson.sentenceEnds,
+    );
   }
 
   #makeResult(timeStamp = Date.now()) {

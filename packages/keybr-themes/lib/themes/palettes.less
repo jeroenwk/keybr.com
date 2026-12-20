@@ -15,9 +15,26 @@
 
 .use-textinput-colors(@colors) {
   --textinput__color: @colors[@secondary];
+  .use-sentence-colors(@colors[@primary], @colors[@secondary]);
   --textinput--special__color: mix(@colors[@primary], @colors[@secondary], 50);
   --textinput--hit__color: mix(@colors[@primary], @colors[@secondary], 40);
   --textinput--miss__color: @colors[@error];
+}
+
+// Bright text on a dark background can be brighter.
+.use-sentence-colors(@primary, @secondary)
+  when
+  (luma(@primary) < luma(@secondary)) {
+  --textinput--current__color: lighten(@secondary, 18);
+  --textinput--later__color: @secondary;
+}
+
+// Dark text on a bright background is already dark, so fade the other text.
+.use-sentence-colors(@primary, @secondary)
+  when
+  (luma(@primary) >= luma(@secondary)) {
+  --textinput--current__color: darken(@secondary, 10);
+  --textinput--later__color: mix(@primary, @secondary, 25);
 }
 
 .use-interface-colors(@colors) {

@@ -18,6 +18,7 @@ import {
 import { type ReactNode, useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { exampleTexts } from "./example-texts.ts";
+import { HighlightSentenceProp } from "./HighlightSentenceProp.tsx";
 import { LessonLengthProp } from "./LessonLengthProp.tsx";
 import { TargetSpeedProp } from "./TargetSpeedProp.tsx";
 
@@ -51,6 +52,7 @@ export function CustomTextLessonSettings({
           customText={settings.get(lessonProps.customText.content)}
         />
         <CustomTextProcessing />
+        <HighlightSentenceProp />
         <TargetSpeedProp />
         <LessonLengthProp />
       </FieldSet>

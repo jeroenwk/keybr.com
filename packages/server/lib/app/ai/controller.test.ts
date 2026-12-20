@@ -65,6 +65,10 @@ const storyRequest = {
   punctuation: false,
   plainAccents: false,
   review: false,
+  locked: "émcd",
+  maxLocked: 0,
+  age: 30,
+  themes: [],
   words: ["tout"],
   previous: [],
 };

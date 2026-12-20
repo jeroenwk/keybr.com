@@ -13,6 +13,10 @@ const request: StoryRequest = {
   punctuation: false,
   plainAccents: false,
   review: false,
+  locked: "émcd",
+  maxLocked: 0,
+  age: 30,
+  themes: [],
   words: [],
   previous: [],
 };
@@ -107,4 +111,16 @@ test("show an error only if a story is needed", async () => {
   isNull(stories.take(request)); // Tries again.
   equal(calls.length, 4);
   equal(stories.getState().type, "writing");
+});
+
+test("a story can have some locked letters", async () => {
+  const { calls, stories } = setup();
+  const some = { ...request, maxLocked: 0.1 };
+  stories.take(some);
+  calls[0].resolve({ text: "un chat est sur la route" }); // 2 of 19.
+  await tick();
+  isNull(stories.take(some));
+  calls[1].resolve({ text: "un chat est sur la route noire" }); // 2 of 24.
+  await tick();
+  deepEqual(stories.take(some), { text: "un chat est sur la route noire" });
 });

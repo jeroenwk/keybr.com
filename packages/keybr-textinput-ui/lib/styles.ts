@@ -49,6 +49,9 @@ const syntaxStyles = {
   comment: { color: "var(--syntax-comment)" },
   /* A letter that is not unlocked yet. */
   locked: { color: "var(--syntax-keyword)" },
+  /* The sentence to type now, and the other ones. */
+  current: { color: "var(--textinput--current__color)" },
+  later: { color: "var(--textinput--later__color)" },
 } as Record<string, CSSProperties>;
 
 export function getCursorStyle(

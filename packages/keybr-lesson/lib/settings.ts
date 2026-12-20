@@ -7,7 +7,7 @@ import {
   numberProp,
   stringProp,
 } from "@keybr/settings";
-import { AiEffort, AiModel, AiServer } from "./aioptions.ts";
+import { AiEffort, AiModel, AiServer, storyThemes } from "./aioptions.ts";
 import { LessonType } from "./lessontype.ts";
 
 export const lessonProps = {
@@ -60,7 +60,9 @@ export const lessonProps = {
     model: itemProp("lesson.ai.model", AiModel.ALL, AiModel.GLM_5_4),
     effort: itemProp("lesson.ai.effort", AiEffort.ALL, AiEffort.LOW),
     size: numberProp("lesson.ai.size", 40, { min: 20, max: 200 }),
-    extraLetters: numberProp("lesson.ai.extraLetters", 0, { min: 0, max: 5 }),
+    maxLocked: numberProp("lesson.ai.maxLocked", 0, { min: 0, max: 0.5 }),
+    age: numberProp("lesson.ai.age", 30, { min: 4, max: 99 }),
+    themes: flagsProp("lesson.ai.themes", storyThemes, []),
     lettersOnly: booleanProp("lesson.ai.lettersOnly", true),
     lowercase: booleanProp("lesson.ai.lowercase", true),
     plainAccents: booleanProp("lesson.ai.plainAccents", false),
@@ -71,5 +73,6 @@ export const lessonProps = {
   repeatWords: numberProp("lesson.repeatWords", 1, { min: 1, max: 10 }),
   targetSpeed: numberProp("lesson.targetSpeed", 175, { min: 75, max: 750 }),
   dailyGoal: numberProp("lesson.dailyGoal", 30, { min: 0, max: 120 }),
+  highlightSentence: booleanProp("lesson.highlightSentence", true),
   chronometer: booleanProp("lesson.chronometer", false),
 } as const;

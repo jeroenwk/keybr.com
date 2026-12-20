@@ -38,34 +38,47 @@ function setup(settings: Settings, words: string[], text = "Abba.") {
 test("count the letters needed for a story", () => {
   const { lesson, lessonKeys } = setup(new Settings(), makeWords("abcdefgh"));
   equal(lessonKeys.findIncludedKeys().length, 6); // 6 ** 3 = 216 words.
-  deepEqual(lesson.countLetters(lessonKeys), { available: 6, needed: 8 });
+  deepEqual(lesson.countLetters(lessonKeys), { unlocked: 6, needed: 8 });
 
-  // The extra letters count too.
-  for (const extra of [1, 2, 3]) {
+  // The letters "GHIJ" are 18% of an ordinary text.
+  for (const [maxLocked, needed] of [
+    [0.01, 8],
+    [0.05, 7],
+    [0.1, 6],
+    [0.5, 6],
+  ]) {
     const { lesson, lessonKeys } = setup(
-      new Settings().set(lessonProps.ai.extraLetters, extra),
+      new Settings().set(lessonProps.ai.maxLocked, maxLocked),
       makeWords("abcdefgh"),
     );
-    deepEqual(lesson.countLetters(lessonKeys), {
-      available: 6 + extra,
-      needed: Math.max(8, 6 + extra),
-    });
+    deepEqual(lesson.countLetters(lessonKeys), { unlocked: 6, needed });
   }
 });
 
-test("use only the unlocked letters, and the extra ones", () => {
-  const words = makeWords("abcdefgh");
-  const a = setup(new Settings(), words);
-  const r1 = a.lesson.makeRequest(a.lessonKeys, LCG(1));
-  equal(r1.letters, "abcdef");
-  equal(r1.focus, "a");
-  equal(r1.punctuation, false);
+test("make a request", () => {
+  const { lesson, lessonKeys } = setup(
+    new Settings()
+      .set(lessonProps.ai.maxLocked, 0.1)
+      .set(lessonProps.ai.age, 8)
+      .set(lessonProps.ai.themes, ["fable", "science"]),
+    makeWords("abcdefgh"),
+  );
+  const request = lesson.makeRequest(lessonKeys, LCG(1));
+  equal(request.letters, "abcdef");
+  equal(request.locked, "ghij");
+  equal(request.maxLocked, 0.1);
+  equal(request.age, 8);
+  deepEqual(request.themes, ["fable", "science"]);
+  equal(request.focus, "a");
+  equal(request.punctuation, false);
   equal(
-    r1.words.every((word) => /^[a-f]+$/.test(word)),
+    request.words.every((word) => /^[a-f]+$/.test(word)),
     true,
   );
-  const b = setup(new Settings().set(lessonProps.ai.extraLetters, 2), words);
-  equal(b.lesson.makeRequest(b.lessonKeys, LCG(1)).letters, "abcdefgh");
+  deepEqual(
+    setup(new Settings(), []).lesson.settings.get(lessonProps.ai.themes),
+    [],
+  );
 });
 
 test("generate from a story", async () => {
@@ -76,7 +89,7 @@ test("generate from a story", async () => {
 });
 
 test("process the text", () => {
-  const text = 'Abba, a "bad"\ncafé!';
+  const text = 'Abba, a "bad"\ncafe!';
   const a = setup(new Settings(), []);
   deepEqual(a.lesson.toLessonText(text, a.lessonKeys), ["abba a bad cafe"]);
   const b = setup(
@@ -89,26 +102,25 @@ test("process the text", () => {
 });
 
 test("mark the locked letters", () => {
-  const { lesson, lessonKeys } = setup(
-    new Settings().set(lessonProps.ai.extraLetters, 2),
-    [],
-  );
-  deepEqual(lesson.toLessonText("Bad hag.", lessonKeys), [
+  const { lesson, lessonKeys } = setup(new Settings(), []);
+  deepEqual(lesson.toLessonText("Bad hag, ox.", lessonKeys), [
     "bad ",
     { text: "h", cls: "locked" },
     "a",
     { text: "g", cls: "locked" },
+    " ",
+    { text: "ox", cls: "locked" },
   ]);
 });
 
 test("replace the accented letters that are locked", () => {
   const keyboard = loadKeyboard(Layout.FR_FR);
-  const letters = [..."eaoé"].map(
+  const letters = [..."eaotcuré"].map(
     (c, i) => new Letter(c.codePointAt(0)!, 9 - i),
   );
   for (const [unlocked, expected] of [
-    ["eao", ["ete a coeur"]],
-    ["eaoé", ["été a coeur"]],
+    ["eaotcur", ["ete a coeur"]],
+    ["eaotcuré", ["été a coeur"]],
   ] as const) {
     const settings = new Settings().set(lessonProps.ai.plainAccents, true);
     const model = new FakePhoneticModel();
@@ -150,4 +162,24 @@ test("do not lock a letter again when another one gets slower", () => {
   equal(printLessonKeys(guided.update(stats)), "ABCDE[F]");
   const { lesson } = setup(settings, []);
   equal(printLessonKeys(lesson.update(stats)), "ABCDEF[G]");
+});
+
+test("find the sentences", async () => {
+  const story = 'Abba, a bad face. Add "a" bed!\n...';
+  for (const [settings, text, ends] of [
+    [new Settings(), "abba a bad face add a bed", [15, 25]],
+    [
+      new Settings().set(lessonProps.ai.lettersOnly, false),
+      'abba, a bad face. add "a" bed! ...',
+      [17, 30, 34],
+    ],
+  ] as const) {
+    const on = settings.set(lessonProps.highlightSentence, true);
+    const { lesson, lessonKeys } = setup(on, [], story);
+    lesson.generate(lessonKeys, LCG(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    deepEqual(lesson.generate(lessonKeys, LCG(1)), [text]);
+    deepEqual(lesson.sentenceEnds, ends);
+  }
+  deepEqual(setup(new Settings(), []).lesson.sentenceEnds, []);
 });

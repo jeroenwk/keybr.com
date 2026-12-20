@@ -5,7 +5,7 @@ import { injectable } from "@fastr/invert";
 import { type RouterState } from "@fastr/middleware-router";
 import { loadWordList } from "@keybr/content-words";
 import { Language } from "@keybr/keyboard";
-import { AiEffort, AiModel, AiServer } from "@keybr/lesson";
+import { AiEffort, AiModel, AiServer, storyThemes } from "@keybr/lesson";
 import { z } from "zod";
 import { type AuthState } from "../auth/index.ts";
 import { zod } from "../auth/zod.ts";
@@ -42,6 +42,10 @@ const TStory = z.object({
   punctuation: z.boolean(),
   plainAccents: z.boolean(),
   review: z.boolean(),
+  locked: z.string().max(256),
+  maxLocked: z.number().min(0).max(0.5),
+  age: z.number().int().min(4).max(99),
+  themes: z.array(z.enum(storyThemes)).max(storyThemes.length),
   words: z.array(z.string().max(64)).max(500),
   previous: z.array(z.string().max(200)).max(5),
 });

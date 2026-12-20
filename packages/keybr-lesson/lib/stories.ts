@@ -8,8 +8,16 @@ export type StoryRequest = {
   readonly language: string;
   /** The approximate number of words. */
   readonly size: number;
-  /** All the letters that can be used. */
+  /** The unlocked letters. */
   readonly letters: string;
+  /** The letters that are still locked, the next one to be unlocked first. */
+  readonly locked: string;
+  /** How many of all the letters in a story can be locked ones, 0 to 1. */
+  readonly maxLocked: number;
+  /** The age of the reader. */
+  readonly age: number;
+  /** The story has one of these themes, or any theme if empty. */
+  readonly themes: readonly string[];
   /** The letter to use often. */
   readonly focus: string | null;
   /** Whether the punctuation characters are kept in the lesson text. */
@@ -83,7 +91,7 @@ export class Stories {
     }
     const story = this.#next;
     this.#next = null;
-    if (story != null && hasOnly(story.text, request)) {
+    if (story != null && isUsable(story.text, request)) {
       this.#remember(story);
       this.#waiting = null;
       this.#start(request);
@@ -163,6 +171,9 @@ function keyOf({
   punctuation,
   plainAccents,
   review,
+  maxLocked,
+  age,
+  themes,
 }: StoryRequest): string {
   return JSON.stringify([
     server,
@@ -173,12 +184,20 @@ function keyOf({
     punctuation,
     plainAccents,
     review,
+    maxLocked,
+    age,
+    themes,
   ]);
 }
 
-function hasOnly(text: string, request: StoryRequest): boolean {
-  const letters = new LetterSet(request);
-  return [...text.normalize().toLocaleLowerCase(request.language)].every(
-    (char) => letters.has(char) || !/\p{L}/u.test(char),
+function isUsable(text: string, request: StoryRequest): boolean {
+  return (
+    new LetterSet(request).lockedShare(
+      text.normalize().toLocaleLowerCase(request.language),
+    ) <= request.maxLocked
   );
+}
+
+export function splitSentences(text: string): string[] {
+  return text.split(/(?<=[.!?]["']?)\s+/);
 }

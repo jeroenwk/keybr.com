@@ -234,3 +234,32 @@ describe("generate randomized text using settings", () => {
     );
   });
 });
+
+test("find the sentences", () => {
+  const keyboard = loadKeyboard(Layout.EN_US);
+  const model = new FakePhoneticModel();
+  const settings = new Settings().set(
+    lessonProps.customText.content,
+    "Mr. Abc saw. “Def?” said he.\n\n123\n\nTitle\n\nThe end",
+  );
+  const generate = (settings: Settings) => {
+    const lesson = new CustomTextLesson(settings, keyboard, model);
+    const lessonKeys = lesson.update(makeKeyStatsMap(lesson.letters, []));
+    const text = lesson.generate(lessonKeys, model.rng);
+    let start = 0;
+    return lesson.sentenceEnds.map((end) => {
+      const sentence = text.substring(start, end);
+      start = end + 1;
+      return sentence;
+    });
+  };
+  deepEqual(generate(settings).slice(0, 5), [
+    "mr abc saw",
+    "def said he",
+    "title",
+    "the end",
+    "mr abc saw",
+  ]);
+  deepEqual(generate(settings.set(lessonProps.highlightSentence, false)), []);
+  deepEqual(generate(settings.set(lessonProps.customText.randomize, true)), []);
+});

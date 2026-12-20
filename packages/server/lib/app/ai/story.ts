@@ -1,6 +1,12 @@
+import { randomInt } from "node:crypto";
 import { ApplicationError } from "@fastr/errors";
 import { Language } from "@keybr/keyboard";
-import { LetterSet, plainLetters, type StoryRequest } from "@keybr/lesson";
+import {
+  LetterSet,
+  plainLetters,
+  splitSentences,
+  type StoryRequest,
+} from "@keybr/lesson";
 import { Logger } from "@keybr/logger";
 import { type Chat, type Message } from "./client.ts";
 
@@ -61,14 +67,13 @@ async function writeDraft(
     const answer = await chat(messages);
     const text = cleanStory(answer);
     const mistakes = checker.check(text);
+    const share = checker.lockedShare(text);
     if (mistakes.length === 0 && longEnough(text)) {
       messages.push({ role: "assistant", content: text });
       return text;
     }
     if (attempt > 1) {
-      const rest = splitSentences(text)
-        .filter((item) => !checker.check(item).some(({ fatal }) => fatal))
-        .join(" ");
+      const rest = checker.leaveOut(text);
       if (longEnough(rest)) {
         messages.push({ role: "assistant", content: rest });
         return rest;
@@ -76,12 +81,12 @@ async function writeDraft(
     }
     messages.push(
       { role: "assistant", content: answer },
-      { role: "user", content: makeCorrection(mistakes, request) },
+      { role: "user", content: makeCorrection(mistakes, share, request) },
     );
   }
   throw new ApplicationError(
     "The model did not manage to write a story with only your letters. " +
-      "Try again, or choose another model, more effort or more extra letters.",
+      "Try again, or choose another model, more effort or more locked letters.",
   );
 }
 
@@ -90,7 +95,7 @@ async function writeDraft(
  * does not defend its own work. Returns an empty list if the story is good.
  */
 async function reviewStory(
-  { language }: StoryRequest,
+  { language, age }: StoryRequest,
   chat: Chat,
   text: string,
 ): Promise<string[]> {
@@ -110,7 +115,8 @@ async function reviewStory(
         "Report only real problems: grammar or spelling mistakes, words that " +
           "do not exist or are used wrongly, sentences that mean nothing, " +
           "sentences that have nothing to do with the rest, and missing " +
-          "steps that make the story impossible to follow.",
+          "steps that make the story impossible to follow. " +
+          `Report also what is not suitable for a reader of ${age} years old.`,
         "The writer could use only a few letters of the alphabet. So simple " +
           "words, short sentences, repetition, an unusual plot or a dull " +
           "style are not problems.",
@@ -138,13 +144,16 @@ function parseProblems(answer: string): string[] {
 
 function makeRemarks(
   problems: readonly string[],
-  { letters }: StoryRequest,
+  { letters, maxLocked }: StoryRequest,
 ): string {
   return [
     "An editor found these problems in the story:",
     ...problems.map((item) => `- ${item}`),
     "Rewrite the story to solve them, change the plot if needed. " +
-      "All the previous rules still apply, with only these letters: " +
+      "All the previous rules still apply, with " +
+      (maxLocked > 0
+        ? `at most ${percents(maxLocked)} other letters than these: `
+        : "only these letters: ") +
       [...letters].join(" "),
     "Answer with the text of the story only.",
   ].join("\n");
@@ -158,9 +167,9 @@ function languageName(language: string): string {
 
 const systemPrompt =
   "You write tiny stories for people who learn to type. They have learned " +
-  "only some letters of the alphabet, and every other letter is forbidden. " +
+  "only some letters of the alphabet, the other letters are locked. " +
   "The stories are simple, but they make sense: somebody wants something, " +
-  "something happens, and it ends. They are suitable for all ages. You check each word letter by letter " +
+  "something happens, and it ends. They fit the age of the reader. You check each word letter by letter " +
   "before you use it.";
 
 function makePrompt(request: StoryRequest): string {
@@ -168,6 +177,10 @@ function makePrompt(request: StoryRequest): string {
     language,
     size,
     letters,
+    locked,
+    maxLocked,
+    age,
+    themes,
     focus,
     punctuation,
     plainAccents,
@@ -175,18 +188,38 @@ function makePrompt(request: StoryRequest): string {
     previous,
   } = request;
   const name = languageName(language);
-  const forbidden = forbiddenLetters(request);
+  // A different one for each story.
+  const theme = themes.length > 0 ? themes[randomInt(themes.length)] : null;
   return [
     `Write a story in ${name} of about ${size} words.`,
-    `Use only these letters: ${[...letters].join(" ")}`,
-    forbidden.length > 0
-      ? `These letters are forbidden: ${forbidden.join(" ")}`
+    `The reader is ${age} years old. Choose a subject, a tone and words that ` +
+      "a reader of this age enjoys.",
+    theme != null
+      ? `The theme is: ${theme.replace("-", " ")}. If the usual words of this ` +
+        "theme are not possible, then evoke it with other words."
       : "",
-    "Every word that has a forbidden letter is forbidden, names and endings " +
-      "of words included. The spelling must be correct. " +
+    ...(maxLocked > 0
+      ? [
+          `These letters are unlocked: ${[...letters].join(" ")}`,
+          "All other letters are locked. At most " +
+            `${percents(maxLocked)} of all the letters in the story can be ` +
+            `locked ones, that is about ${Math.round(size * 4.5 * maxLocked)} ` +
+            "letters in total. Count them. Use them for the words that make " +
+            "the story clear and natural" +
+            (locked !== ""
+              ? `, preferably these: ${[...locked].slice(0, 5).join(" ")}.`
+              : "."),
+        ]
+      : [
+          `Use only these letters: ${[...letters].join(" ")}`,
+          `These letters are forbidden: ${forbiddenLetters(request).join(" ")}`,
+          "Every word that has a forbidden letter is forbidden, names and " +
+            "endings of words included.",
+        ]),
+    "The spelling must be correct. " +
       (plainAccents
-        ? "A letter with an accent is allowed if the same letter without it " +
-          "is allowed, so write all accents as usual."
+        ? "A letter with an accent is unlocked if the same letter without it " +
+          "is unlocked, so write all accents as usual."
         : "A letter with an accent is a different letter than the same one " +
           "without it. Never leave out an accent to make a word possible, " +
           "use another word instead."),
@@ -233,19 +266,35 @@ function forbiddenLetters(request: StoryRequest): string[] {
 
 function makeCorrection(
   mistakes: readonly Mistake[],
-  { size, letters }: StoryRequest,
+  share: number,
+  { size, letters, maxLocked }: StoryRequest,
 ): string {
   if (mistakes.length === 0) {
     return `This is too short. Write about ${size} words, with the same rules.`;
   }
   return [
-    "These words are wrong:",
+    ...(maxLocked > 0 && share > maxLocked
+      ? [
+          `The story has ${percents(share)} locked letters, at most ` +
+            `${percents(maxLocked)} is possible.`,
+          "Replace enough of these words:",
+        ]
+      : ["These words are wrong:"]),
     ...mistakes.map(({ word, reason }) => `- ${word}: ${reason}`),
-    `Only these letters are possible: ${[...letters].join(" ")}`,
-    "Rewrite the story without these words. Change the sentences or the plot " +
+    maxLocked > 0
+      ? `The unlocked letters are: ${[...letters].join(" ")}`
+      : `Only these letters are possible: ${[...letters].join(" ")}`,
+    (maxLocked > 0
+      ? "Rewrite the story with fewer locked letters. "
+      : "Rewrite the story without these words. ") +
+      "Change the sentences or the plot " +
       "if needed, the story must make sense. " +
       "Answer with the text of the story only.",
   ].join("\n");
+}
+
+function percents(value: number): string {
+  return `${Math.round(value * 100)}%`;
 }
 
 export function cleanStory(text: string): string {
@@ -270,7 +319,7 @@ export type Mistake = {
 export class WordChecker {
   readonly #request: Pick<
     StoryRequest,
-    "language" | "letters" | "punctuation" | "plainAccents"
+    "language" | "letters" | "maxLocked" | "punctuation" | "plainAccents"
   >;
   readonly #letters: LetterSet;
   readonly #accented = new Map<string, string>();
@@ -278,7 +327,7 @@ export class WordChecker {
   constructor(
     request: Pick<
       StoryRequest,
-      "language" | "letters" | "punctuation" | "plainAccents"
+      "language" | "letters" | "maxLocked" | "punctuation" | "plainAccents"
     >,
     wordList: readonly string[] = [],
   ) {
@@ -297,12 +346,28 @@ export class WordChecker {
     }
   }
 
+  lockedShare(text: string): number {
+    return this.#letters.lockedShare(
+      text.toLocaleLowerCase(this.#request.language),
+    );
+  }
+
+  /** Leaves out as few sentences as needed to have only possible words. */
+  leaveOut(text: string): string {
+    const { maxLocked } = this.#request;
+    const sentences = splitSentences(text).filter(
+      (item) => !/\p{N}/u.test(item),
+    );
+    while (this.lockedShare(sentences.join(" ")) > maxLocked) {
+      const shares = sentences.map((item) => this.lockedShare(item));
+      sentences.splice(shares.indexOf(Math.max(...shares)), 1);
+    }
+    return sentences.join(" ");
+  }
+
   check(text: string): Mistake[] {
-    const { language, letters, punctuation } = this.#request;
-    // The marks are separate letters in some languages only.
-    const pattern = /\p{M}/u.test(letters)
-      ? /[\p{L}\p{M}\p{N}]/u
-      : /[\p{L}\p{N}]/u;
+    const { language, maxLocked, punctuation } = this.#request;
+    const tooManyLocked = this.lockedShare(text) > maxLocked;
     const mistakes = new Map<string, Mistake>();
     const add = (word: string, reason: string, fatal: boolean) => {
       if (!mistakes.get(word)?.fatal) {
@@ -320,11 +385,14 @@ export class WordChecker {
           add(word, `misspelled, it is "${accented}"`, false);
         }
       }
-      const bad = new Set(
-        [...word].filter((c) => !this.#letters.has(c) && pattern.test(c)),
+      if (/\p{N}/u.test(word)) {
+        add(word, "has digits", true);
+      }
+      const locked = new Set(
+        [...word].filter((c) => this.#letters.isLocked(c)),
       );
-      if (bad.size > 0) {
-        add(word, `has the forbidden ${[...bad].join(", ")}`, true);
+      if (tooManyLocked && locked.size > 0) {
+        add(word, `has the locked ${[...locked].join(", ")}`, true);
       }
     }
     return [...mistakes.values()];
@@ -340,10 +408,6 @@ const frenchWords = (
 
 function withoutAccents(word: string): string {
   return [...word].map(plainLetters).join("");
-}
-
-function splitSentences(text: string): string[] {
-  return text.split(/(?<=[.!?]["']?)\s+/);
 }
 
 function countWords(text: string): number {
