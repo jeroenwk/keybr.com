@@ -4,7 +4,14 @@ import { useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { type SignInActions } from "./actions.ts";
 
-export function EmailLoginForm({ actions }: { actions: SignInActions }) {
+export function EmailLoginForm({
+  actions,
+  description = true,
+}: {
+  readonly actions: SignInActions;
+  /** Whether to explain how to use the link. */
+  readonly description?: boolean;
+}) {
   const { formatMessage } = useIntl();
   const [email, setEmail] = useState("");
   const [{ state, message }, setState] = useState<{
@@ -127,18 +134,20 @@ export function EmailLoginForm({ actions }: { actions: SignInActions }) {
             </Field>
           </FieldList>
 
-          <Para>
-            <FormattedMessage
-              id="account.emailForm.description"
-              defaultMessage={
-                "Simple sign-in that does not use passwords. " +
-                "Just enter your e-mail address, and we will send you a login link. " +
-                "Go to your inbox, click the link to create a new account or to open an existing account for the e-mail address given. " +
-                "The link is temporary and expires in a few hours. " +
-                "To sign-in again later, enter the same e-mail address, and we will send a new link for the same account."
-              }
-            />
-          </Para>
+          {description && (
+            <Para>
+              <FormattedMessage
+                id="account.emailForm.description"
+                defaultMessage={
+                  "Simple sign-in that does not use passwords. " +
+                  "Just enter your e-mail address, and we will send you a login link. " +
+                  "Go to your inbox, click the link to create a new account or to open an existing account for the e-mail address given. " +
+                  "The link is temporary and expires in a few hours. " +
+                  "To sign-in again later, enter the same e-mail address, and we will send a new link for the same account."
+                }
+              />
+            </Para>
+          )}
         </>
       );
   }

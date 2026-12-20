@@ -21,17 +21,23 @@ export class Service {
     this.#closer = createCloser(this.#server, this.#webSocketServer);
   }
 
+  /**
+   * @param app Handles HTTP requests.
+   * @param upgradeApp Handles WebSocket connections, the same app by default.
+   */
   start({
     app,
+    upgradeApp = app,
     port,
     host,
   }: {
     app: Application;
+    upgradeApp?: Application;
     port: number;
     host?: string;
   }) {
-    const callback = app.callback();
-    this.#server.on("request", callback);
+    const upgradeCallback = upgradeApp.callback();
+    this.#server.on("request", app.callback());
     this.#server.on("upgrade", (req, socket, head) => {
       if (head.length > 0) {
         // Unread head back to the request stream.
@@ -39,7 +45,7 @@ export class Service {
       }
       const res = new ServerResponse(req);
       res.shouldKeepAlive = false;
-      callback(req, res);
+      upgradeCallback(req, res);
     });
     // An empty host listens on all network interfaces.
     this.#server.listen(port, host || undefined);

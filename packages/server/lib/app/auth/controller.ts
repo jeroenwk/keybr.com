@@ -19,6 +19,9 @@ import { Logger } from "@keybr/logger";
 import { type AbstractAdapter } from "@keybr/oauth";
 import { z } from "zod";
 import { Mailer } from "../mail/index.ts";
+import { requestLoginLink } from "../online/client.ts";
+import { Limiter } from "../online/limiter.ts";
+import { isServerMode } from "../online/mode.ts";
 import { messageWithLink } from "./email.ts";
 import { pAdapter } from "./pipe.ts";
 import { type AuthState } from "./types.ts";
@@ -41,6 +44,8 @@ type TPatchAccount = z.infer<typeof TPatchAccount>;
 const PPatchAccount = zod(TPatchAccount, () => {
   throw new ApplicationError("Invalid request");
 });
+
+const limiter = new Limiter(5);
 
 @injectable()
 @controller()
@@ -89,6 +94,21 @@ export class Controller {
     ctx: Context<RouterState & SessionState & AuthState>,
     @body.json(PCreateToken, jsonOpts) { email }: TCreateToken,
   ) {
+    if (isServerMode()) {
+      // The account is at keybr.com, which sends the e-mail.
+      limiter.check(ctx);
+      try {
+        await requestLoginLink(email);
+      } catch (err: any) {
+        if (err instanceof ApplicationError) {
+          throw err;
+        }
+        Logger.warn("Cannot request a login link: %s", err.message);
+        throw new ApplicationError("keybr.com cannot be reached, try again");
+      }
+      ctx.response.body = { email };
+      return;
+    }
     const token = String(await UserLoginRequest.init(email));
     const link = String(
       new URL(ctx.state.router.makePath("login", { token }), this.canonicalUrl),

@@ -5,6 +5,7 @@ import { Controller as AuthController } from "./auth/index.ts";
 import { Controller as CheckoutController } from "./checkout/index.ts";
 import { Controller as GameController } from "./game/index.ts";
 import { Controller as HighScoresController } from "./highscores/index.ts";
+import { Controller as OnlineController } from "./online/index.ts";
 import { Controller as PageController } from "./page/index.ts";
 import { Controller as ProfileController } from "./profile/index.ts";
 import { Controller as SettingsController } from "./settings/index.ts";
@@ -18,6 +19,7 @@ export function mainRoutes(): Middleware<any> {
         AuthController,
         CheckoutController,
         HighScoresController,
+        OnlineController,
         PageController,
         ProfileController,
         SettingsController,

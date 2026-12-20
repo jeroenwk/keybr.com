@@ -6,10 +6,15 @@ import {
 import { AccountSection } from "./AccountSection.tsx";
 import { useAccountActions, useSignInActions } from "./actions.ts";
 import { DesktopAccountPage, getDesktopBridge } from "./DesktopAccountPage.tsx";
+import { OnlineAccountPage } from "./OnlineAccountPage.tsx";
 import { SignInSection } from "./SignInSection.tsx";
 
 export function AccountPage() {
-  const { user, publicUser, shared } = usePageData();
+  const { user, publicUser, shared, onlineLogin } = usePageData();
+  if (onlineLogin) {
+    // Server mode: people sign in with their keybr.com account.
+    return <OnlineAccountPage user={user} />;
+  }
   if (shared) {
     // Desktop app, opened from another computer on the local network.
     return <DesktopAccountPage bridge={null} shared={true} />;

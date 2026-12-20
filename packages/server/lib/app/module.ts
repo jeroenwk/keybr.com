@@ -15,6 +15,8 @@ import { AuthModule, loadUser } from "./auth/index.ts";
 import { cacheControl } from "./cachecontrol.ts";
 import { ErrorHandler } from "./error/index.ts";
 import { MailModule } from "./mail/index.ts";
+import { requireSignIn } from "./online/middleware.ts";
+import { OnlineSync } from "./online/sync.ts";
 import { gameRoutes, mainRoutes } from "./routes.ts";
 import { SessionModule } from "./session.ts";
 
@@ -22,11 +24,13 @@ export const kMain = Symbol();
 export const kGame = Symbol();
 
 export class ApplicationModule implements Module {
-  configure({ load }: Binder) {
+  configure({ load, bind }: Binder) {
     load(new AuthModule());
     load(new MailModule());
     load(new ManifestModule());
     load(new SessionModule());
+    // Bound here to have one instance for all requests.
+    bind(OnlineSync).toSelf();
   }
 
   @provides({ id: Application, name: kMain, singleton: true })
@@ -41,6 +45,7 @@ export class ApplicationModule implements Module {
       .use(staticFiles(publicDir, { cacheControl }))
       .use(SessionHandler)
       .use(loadUser())
+      .use(requireSignIn())
       .use(mainRoutes());
   }
 
@@ -50,6 +55,7 @@ export class ApplicationModule implements Module {
       .use(ErrorHandler)
       .use(SessionHandler)
       .use(loadUser())
+      .use(requireSignIn())
       .use(gameRoutes());
   }
 }

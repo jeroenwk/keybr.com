@@ -38,6 +38,11 @@ export type PageData = {
    * managed in the app itself.
    */
   readonly shared?: boolean;
+  /**
+   * Whether the page is served in server mode, where people sign in with
+   * a login link from keybr.com.
+   */
+  readonly onlineLogin?: boolean;
 };
 
 export type UserDetails = {

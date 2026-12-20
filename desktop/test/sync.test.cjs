@@ -97,7 +97,6 @@ function startLocal(dataDir) {
         DATABASE_CLIENT: "sqlite",
         DATABASE_FILENAME: path.join(dataDir, "database.sqlite"),
         SERVER_PORT: String(LOCAL_PORT),
-        SERVER_PORT_WS: String(LOCAL_PORT + 1),
       },
       stdio: "ignore",
     },
@@ -228,6 +227,20 @@ const tests = [
         /Not signed in/,
       );
       fake.signedIn = true;
+    },
+  ],
+  [
+    "multiplayer connects on the same port as the pages",
+    async () => {
+      // As the multiplayer page does; there is no proxy to another port.
+      const url = `${LOCAL.replace("http:", "ws:")}/_/game/server`;
+      const socket = new WebSocket(url);
+      await new Promise((resolve, reject) => {
+        socket.onopen = resolve;
+        socket.onerror = () => reject(new Error("Cannot connect"));
+        setTimeout(() => reject(new Error("Connection timed out")), 5000);
+      });
+      socket.close();
     },
   ],
 ];

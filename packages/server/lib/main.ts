@@ -7,12 +7,17 @@ import { createSchema } from "@keybr/database";
 import { Logger } from "@keybr/logger";
 import { Game } from "@keybr/multiplayer-server";
 import Knex from "knex";
+import { isDesktop } from "./app/desktop.ts";
 import { ApplicationModule, kGame, kMain } from "./app/index.ts";
+import { isServerMode } from "./app/online/mode.ts";
 import { ServerModule } from "./server/module.ts";
 import { Service } from "./server/service.ts";
 
 // Allow Node to bind to port 80 and 443 without sudo:
 // sudo setcap cap_net_bind_service=+ep $(which node)
+
+// The desktop app, or a server without a window for use from web browsers.
+const standalone = isDesktop() || isServerMode();
 
 initErrorHandlers();
 if (cluster.isPrimary) {
@@ -24,15 +29,18 @@ if (cluster.isPrimary) {
     canonicalUrl: container.get("canonicalUrl"),
   });
   process.title = "keybr master process";
-  // Desktop mode: create the database on first run and use fewer workers.
-  const desktop = process.env.KEYBR_DESKTOP === "1";
+  // Standalone: create the database on first run and use a single worker,
+  // which also serves multiplayer games, as there is no reverse proxy to send
+  // WebSocket connections to another port.
   const start = () => {
-    for (let i = 0; i < (desktop ? 1 : 4); i++) {
+    for (let i = 0; i < (standalone ? 1 : 4); i++) {
       fork({ args: ["http"] });
     }
-    fork({ args: ["ws"] });
+    if (!standalone) {
+      fork({ args: ["ws"] });
+    }
   };
-  if (desktop) {
+  if (standalone) {
     const knex = container.get(Knex);
     createSchema(knex)
       .then(() => knex.destroy())
@@ -51,9 +59,13 @@ if (cluster.isPrimary) {
       process.title = "keybr server worker process";
       service.start({
         app: container.get(Application, kMain),
+        upgradeApp: standalone ? container.get(Application, kGame) : undefined,
         port: Env.getPort("SERVER_PORT", 3000),
         host: Env.getString("SERVER_HOST", ""),
       });
+      if (standalone) {
+        container.get(Game).start();
+      }
       break;
     case "ws":
       process.title = "keybr game server worker process";

@@ -23,10 +23,9 @@ const path = require("node:path");
 const online = require("./online.cjs");
 const { openProgress } = require("./progress.cjs");
 
-// Fixed ports, so that the page origin (and therefore locally stored
+// Fixed port, so that the page origin (and therefore locally stored
 // settings and typing history) stays the same between launches.
 const PORT = Number(process.env.KEYBR_PORT) || 47821; // Overridable for tests.
-const PORT_WS = PORT + 1;
 const ORIGIN = `http://localhost:${PORT}`;
 
 if (process.env.KEYBR_USER_DATA) {
@@ -143,7 +142,6 @@ function startServer() {
     // Empty: all network interfaces.
     SERVER_HOST: isShared() ? "" : "127.0.0.1",
     SERVER_PORT: String(PORT),
-    SERVER_PORT_WS: String(PORT_WS),
     MAIL_DOMAIN: "localhost",
     MAIL_KEY: "",
     MAIL_FROM_ADDRESS: "user@localhost",
@@ -208,7 +206,6 @@ async function restartServer() {
       await exited;
     }
     await waitForPortFree(PORT);
-    await waitForPortFree(PORT_WS);
     startServer();
     await waitForServer();
     serverReady = true;

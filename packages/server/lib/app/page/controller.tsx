@@ -21,19 +21,22 @@ import { staticTheme, ThemeContext, ThemePrefs } from "@keybr/themes";
 import { type IntlShape, RawIntlProvider } from "react-intl";
 import { type AuthState } from "../auth/index.ts";
 import { isDesktop, isSharedVisitor } from "../desktop.ts";
+import { isServerMode } from "../online/mode.ts";
 import { localePattern, pIntl, preferredLocale } from "./intl.ts";
 
 /**
  * Redirects to the canonical URL, except in the desktop app, which is opened
  * by host names other than its own (the computer's address on the local
- * network) when it is shared.
+ * network) when it is shared, and in server mode.
  */
 @injectable()
 export class CanonicalHandler implements HandlerObject {
   readonly #middleware: Middleware;
 
   constructor(@inject("canonicalUrl") canonicalUrl: string) {
-    this.#middleware = canonical(isDesktop() ? "*" : canonicalUrl);
+    this.#middleware = canonical(
+      isDesktop() || isServerMode() ? "*" : canonicalUrl,
+    );
   }
 
   handle(ctx: Context, next: Next): void | Promise<void> {
@@ -220,6 +223,7 @@ export class Controller {
       publicUser,
       settings: settings?.toJSON() ?? null,
       ...(isSharedVisitor(ctx) ? { shared: true } : null),
+      ...(isServerMode() ? { onlineLogin: true } : null),
     };
   }
 

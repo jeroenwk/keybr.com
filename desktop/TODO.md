@@ -2,10 +2,20 @@
 
 Status as of 2026-12-19, branch `local-no-ads`.
 
+## 0. Background server for web browsers (`install-server-macos.sh`)
+
+Runs on the Mac mini without a window; people sign in with a keybr.com login link.
+This replaces sharing from the desktop app (item 1) for everyday use.
+
+- [ ] Sign in with a real login link (only tested with a fake keybr.com).
+- [ ] Open it from outside the home network.
+- [ ] Optional: HTTPS.
+- [ ] Optional: only allow certain e-mail addresses.
+
 ## 1. Test server mode (Share on Local Network) from another computer
 
-Built and committed in `3be3efdf`, but not tested over the network: the work
-Mac's VPN/firewall blocks connections to its own network address.
+Built in `3be3efdf`. Tested on the Mac mini on 2026-12-19 through its own network
+address (the server then sees a visitor, not the app), not yet from a second device.
 
 On a Mac without that protection:
 
@@ -20,17 +30,19 @@ npm start
 
 Then:
 
-- [ ] Share → "Share on Local Network". Click Allow in the macOS firewall prompt.
-- [ ] Share → "Show Network Address…" shows `http://<ip>:47821/`.
+- [x] Share → "Share on Local Network".
+- [ ] With the macOS firewall on: click Allow in its prompt (it is off on the Mac mini).
+- [x] Share → "Show Network Address…" shows `http://<ip>:47821/`.
 - [ ] Open that address on another computer or phone on the same network: the page loads.
-- [ ] Type a lesson there. It shows up in the app's profile page on the Mac (same account).
-- [ ] The account page on the other computer says "shared from another computer"
+- [x] Type a lesson there. It shows up in the app's profile page on the Mac (same account).
+- [x] The account page on the other computer says "shared from another computer"
       and has no keybr.com buttons.
-- [ ] From the other computer, `curl -X POST http://<ip>:47821/_/desktop/sync` returns 403.
-- [ ] Multiplayer works from the other computer (not checked at all yet).
-- [ ] Turn sharing off: the other computer can no longer connect, and the app
+- [x] From the other computer, `curl -X POST -H 'Content-Type: application/octet-stream' http://<ip>:47821/_/desktop/sync` returns 403.
+- [x] Multiplayer works from the other computer (it never connected in
+      the desktop app before: the game server was on another port; fixed).
+- [x] Turn sharing off: the other computer can no longer connect, and the app
       keeps working (the server restarts without an error dialog).
-- [ ] Quit and restart the app: the sharing setting is remembered.
+- [x] Quit and restart the app: the sharing setting is remembered.
 
 Possible improvements after testing:
 
@@ -68,4 +80,4 @@ monorepo. Do as the CI workflow does instead: copy `desktop/` (without
 
 - Loopback-only server by default (`SERVER_HOST`), no admin firewall prompt.
 - No "exec" Dock icons on macOS (server runs through the helper executable).
-- Server mode (above), not yet tested over the network.
+- Server mode (above), not yet tested from a second device.
