@@ -263,3 +263,32 @@ test("find the sentences", () => {
   deepEqual(generate(settings.set(lessonProps.highlightSentence, false)), []);
   deepEqual(generate(settings.set(lessonProps.customText.randomize, true)), []);
 });
+
+test("find the clauses", () => {
+  const keyboard = loadKeyboard(Layout.EN_US);
+  const model = new FakePhoneticModel();
+  const settings = new Settings().set(
+    lessonProps.customText.content,
+    "Yes, he saw; she left. The end",
+  );
+  const generate = (settings: Settings) => {
+    const lesson = new CustomTextLesson(settings, keyboard, model);
+    const lessonKeys = lesson.update(makeKeyStatsMap(lesson.letters, []));
+    const text = lesson.generate(lessonKeys, model.rng);
+    let start = 0;
+    return lesson.clauseEnds.map((end) => {
+      const clause = text.substring(start, end);
+      start = end + 1;
+      return clause;
+    });
+  };
+  deepEqual(generate(settings).slice(0, 5), [
+    "yes",
+    "he saw",
+    "she left",
+    "the end",
+    "yes",
+  ]);
+  deepEqual(generate(settings.set(lessonProps.highlightClause, false)), []);
+  deepEqual(generate(settings.set(lessonProps.highlightSentence, false)), []);
+});

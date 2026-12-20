@@ -47,5 +47,20 @@ export abstract class Lesson {
     return [];
   }
 
+  /**
+   * The end positions of the parts of the sentences between the commas, in the
+   * last generated text, or an empty list if these are not highlighted.
+   * The sentence ends are clause ends as well.
+   */
+  get clauseEnds(): readonly number[] {
+    return [];
+  }
+
+  /**
+   * The last generated text was typed or skipped. A lesson that continues a
+   * longer text, such as a story, then continues after it.
+   */
+  advance(): void {}
+
   abstract generate(lessonKeys: LessonKeys, rng: RNGStream): StyledText;
 }

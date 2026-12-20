@@ -10,6 +10,7 @@ import { type LessonKey, type LessonKeys } from "./key.ts";
 import { LetterSet, plainLetters } from "./letterset.ts";
 import { lessonProps } from "./settings.ts";
 import { splitSentences, type Stories, type StoryRequest } from "./stories.ts";
+import { splitClauses } from "./text/sentences.ts";
 
 /**
  * Little stories written by an AI model, with only the letters which are
@@ -31,6 +32,7 @@ export class AiLesson extends GuidedLesson {
   readonly #words: WordList;
   #text: StyledText = "...";
   #sentenceEnds: readonly number[] = [];
+  #clauseEnds: readonly number[] = [];
 
   constructor(
     settings: Settings,
@@ -130,32 +132,32 @@ export class AiLesson extends GuidedLesson {
       : [];
   }
 
-  /** Makes the sentences of a lesson text from a story. */
-  #toSentences(story: string, isLocked: (char: string) => boolean): string[] {
+  override get clauseEnds(): readonly number[] {
+    return this.settings.get(lessonProps.highlightSentence) &&
+      this.settings.get(lessonProps.highlightClause)
+      ? this.#clauseEnds
+      : [];
+  }
+
+  /** Makes the text of a sentence of a lesson, which can be empty. */
+  #toLessonSentence(
+    sentence: string,
+    codePoints: ReadonlySet<number>,
+    isLocked: (char: string) => boolean,
+  ): string {
     const { language } = this.model;
-    const codePoints = new Set(this.codePoints);
-    if (this.settings.get(lessonProps.ai.lettersOnly)) {
-      for (const codePoint of codePoints) {
-        if (!language.includes(codePoint)) {
-          codePoints.delete(codePoint);
-        }
-      }
+    let text = sentence;
+    if (this.#plainAccents) {
+      text = [...text].map((c) => (isLocked(c) ? plainLetters(c) : c)).join("");
     }
-    return splitSentences(story.normalize())
-      .map((sentence) => {
-        let text = sentence;
-        if (this.#plainAccents) {
-          text = [...text]
-            .map((c) => (isLocked(c) ? plainLetters(c) : c))
-            .join("");
-        }
-        // Lowercase first, a keyboard can have "é" but not "É".
-        if (this.settings.get(lessonProps.ai.lowercase)) {
-          text = language.lowerCase(text);
-        }
-        return filterText(text, codePoints).split(/\s+/).join(" ");
-      })
-      .filter((sentence) => sentence !== "");
+    // Lowercase first, a keyboard can have "é" but not "É".
+    if (this.settings.get(lessonProps.ai.lowercase)) {
+      text = language.lowerCase(text);
+    }
+    return filterText(text, codePoints)
+      .split(/\s+/)
+      .filter((word) => word !== "")
+      .join(" ");
   }
 
   /**
@@ -163,6 +165,13 @@ export class AiLesson extends GuidedLesson {
    * The letters that are still locked have their own style.
    */
   toLessonText(story: string, lessonKeys: LessonKeys): StyledText {
+    return this.#toLessonText(splitSentences(story.normalize()), lessonKeys);
+  }
+
+  #toLessonText(
+    sentences: readonly string[],
+    lessonKeys: LessonKeys,
+  ): StyledText {
     const { language } = this.model;
     // Every letter that is not unlocked, also if it is not in the lessons.
     const letterSet = new LetterSet({
@@ -171,12 +180,34 @@ export class AiLesson extends GuidedLesson {
     });
     const isLocked = (char: string) =>
       letterSet.isLocked(language.lowerCase(char));
-    const sentences = this.#toSentences(story, isLocked);
+    const codePoints = new Set(this.codePoints);
+    if (this.settings.get(lessonProps.ai.lettersOnly)) {
+      for (const codePoint of codePoints) {
+        if (!language.includes(codePoint)) {
+          codePoints.delete(codePoint);
+        }
+      }
+    }
+    // The clauses are found in the story, where the punctuation still is.
+    const words: string[] = [];
+    const sentenceEnds: number[] = [];
+    const clauseEnds: number[] = [];
     let end = -1;
-    this.#sentenceEnds = sentences.map(
-      (sentence) => (end += [...sentence].length + 1),
-    );
-    const text = sentences.join(" ") || "...";
+    for (const sentence of sentences) {
+      for (const clause of splitClauses(sentence.normalize())) {
+        const text = this.#toLessonSentence(clause, codePoints, isLocked);
+        if (text !== "") {
+          words.push(text);
+          clauseEnds.push((end += [...text].length + 1));
+        }
+      }
+      if (clauseEnds.length > 0 && clauseEnds.at(-1) !== sentenceEnds.at(-1)) {
+        sentenceEnds.push(clauseEnds.at(-1)!);
+      }
+    }
+    this.#sentenceEnds = sentenceEnds;
+    this.#clauseEnds = clauseEnds;
+    const text = words.join(" ") || "...";
     const spans: { text: string; locked: boolean }[] = [];
     for (const char of text) {
       const locked = isLocked(char);
@@ -192,16 +223,28 @@ export class AiLesson extends GuidedLesson {
     );
   }
 
+  /** How many words a lesson has, a story can be longer. */
+  get #lessonWords(): number {
+    return this.settings.get(lessonProps.ai.lessonSize);
+  }
+
   /**
-   * Returns the next story. If it is not ready, then returns the current one,
-   * see the state of the stories.
+   * Returns the next part of the story. If it is not ready, then returns the
+   * current one, see the state of the stories.
    */
   override generate(lessonKeys: LessonKeys, rng: RNGStream): StyledText {
-    const story = this.#stories.take(this.makeRequest(lessonKeys, rng));
-    if (story != null) {
-      this.#text = this.toLessonText(story.text, lessonKeys);
+    const part = this.#stories.part(
+      this.makeRequest(lessonKeys, rng),
+      this.#lessonWords,
+    );
+    if (part != null) {
+      this.#text = this.#toLessonText(part.sentences, lessonKeys);
     }
     return this.#text;
+  }
+
+  override advance(): void {
+    this.#stories.advance();
   }
 }
 

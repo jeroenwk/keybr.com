@@ -59,7 +59,8 @@ export const lessonProps = {
     server: itemProp("lesson.ai.server", AiServer.ALL, AiServer.ZAI_CODING),
     model: itemProp("lesson.ai.model", AiModel.ALL, AiModel.GLM_5_4),
     effort: itemProp("lesson.ai.effort", AiEffort.ALL, AiEffort.LOW),
-    size: numberProp("lesson.ai.size", 40, { min: 20, max: 200 }),
+    size: numberProp("lesson.ai.size", 40, { min: 20, max: 1000 }),
+    lessonSize: numberProp("lesson.ai.lessonSize", 40, { min: 10, max: 1000 }),
     maxLocked: numberProp("lesson.ai.maxLocked", 0, { min: 0, max: 0.5 }),
     age: numberProp("lesson.ai.age", 30, { min: 4, max: 99 }),
     themes: flagsProp("lesson.ai.themes", storyThemes, []),
@@ -74,5 +75,6 @@ export const lessonProps = {
   targetSpeed: numberProp("lesson.targetSpeed", 175, { min: 75, max: 750 }),
   dailyGoal: numberProp("lesson.dailyGoal", 30, { min: 0, max: 120 }),
   highlightSentence: booleanProp("lesson.highlightSentence", true),
+  highlightClause: booleanProp("lesson.highlightClause", true),
   chronometer: booleanProp("lesson.chronometer", false),
 } as const;

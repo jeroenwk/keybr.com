@@ -1,4 +1,5 @@
 import { Dir } from "@keybr/intl";
+import { type AiLesson } from "@keybr/lesson";
 import { names } from "@keybr/lesson-ui";
 import { useSettings } from "@keybr/settings";
 import { Button, Icon, IconButton, useView } from "@keybr/widget";
@@ -15,8 +16,10 @@ import { memo, type ReactNode } from "react";
 import { useIntl } from "react-intl";
 import { views } from "../views.tsx";
 import * as styles from "./Controls.module.less";
+import { LikeStoryButton } from "./LikeStoryButton.tsx";
 
 export const Controls = memo(function Controls({
+  aiLesson = null,
   freePractice,
   onChangeView,
   onResetLesson,
@@ -24,6 +27,8 @@ export const Controls = memo(function Controls({
   onToggleFreePractice,
   onHelp,
 }: {
+  /** The lesson, if it has AI stories, which can be liked. */
+  readonly aiLesson?: AiLesson | null;
   readonly freePractice: boolean;
   readonly onChangeView: () => void;
   readonly onResetLesson: () => void;
@@ -79,6 +84,7 @@ export const Controls = memo(function Controls({
         }
         onClick={onToggleFreePractice}
       />
+      {aiLesson != null && <LikeStoryButton lesson={aiLesson} />}
       <IconButton
         icon={<Icon shape={mdiAspectRatio} />}
         title={formatMessage({

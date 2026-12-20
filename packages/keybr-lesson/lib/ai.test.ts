@@ -183,3 +183,40 @@ test("find the sentences", async () => {
   }
   deepEqual(setup(new Settings(), []).lesson.sentenceEnds, []);
 });
+
+test("find the clauses", async () => {
+  const story = "Abba, a bad face; add a bed. Fade: bad.";
+  for (const [settings, ends] of [
+    [new Settings(), [4, 15, 25, 30, 34]],
+    [new Settings().set(lessonProps.highlightClause, false), []],
+    [new Settings().set(lessonProps.highlightSentence, false), []],
+  ] as const) {
+    const { lesson, lessonKeys } = setup(settings, [], story);
+    lesson.generate(lessonKeys, LCG(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    deepEqual(lesson.generate(lessonKeys, LCG(1)), [
+      "abba a bad face add a bed fade bad",
+    ]);
+    deepEqual(lesson.clauseEnds, ends);
+  }
+});
+
+test("type a long story in several lessons", async () => {
+  const settings = new Settings().set(lessonProps.ai.lessonSize, 10);
+  const story =
+    "Abba add a bad face. Dad add a bed. Ace fed a cab. Bead. " +
+    "Dad faced a bad deaf cab.";
+  const { lesson, lessonKeys } = setup(settings, [], story);
+  lesson.generate(lessonKeys, LCG(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const first = "abba add a bad face dad add a bed ace fed a cab";
+  deepEqual(lesson.generate(lessonKeys, LCG(1)), [first]);
+  deepEqual(lesson.sentenceEnds, [19, 33, 47]);
+  // The same part until it is typed.
+  deepEqual(lesson.generate(lessonKeys, LCG(1)), [first]);
+  lesson.advance();
+  deepEqual(lesson.generate(lessonKeys, LCG(1)), [
+    "bead dad faced a bad deaf cab",
+  ]);
+  deepEqual(lesson.sentenceEnds, [4, 29]);
+});

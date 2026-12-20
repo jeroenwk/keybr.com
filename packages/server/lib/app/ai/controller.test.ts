@@ -143,3 +143,42 @@ test("explain the errors", async () => {
     .send({ ...storyRequest, server: "http://localhost" });
   equal(invalid.status, 400);
 });
+
+test("like stories", async () => {
+  const anonymous = startApp(context.get(Application, kMain));
+  equal((await anonymous.GET("/_/ai/liked").send()).status, 403);
+
+  const request = startApp(context.get(Application, kMain));
+  await request.become((await findUser(email)).id!);
+  const list = async () =>
+    ((await (await request.GET("/_/ai/liked").send()).body.json()) as any)
+      .stories;
+  deepEqual(await list(), []);
+
+  const like = (text: string) =>
+    request.POST("/_/ai/liked").send({ text, language: "fr" });
+  await like("La rue est noire.");
+  await like("Il est seul.");
+  await like("La rue est noire."); // Already liked.
+  const stories = await list();
+  deepEqual(
+    stories.map(({ text, language }: any) => ({ text, language })),
+    [
+      { text: "Il est seul.", language: "fr" },
+      { text: "La rue est noire.", language: "fr" },
+    ],
+  );
+
+  equal((await like("")).status, 400);
+  equal(
+    (await request.POST("/_/ai/liked").send({ text: "x", language: "xx" }))
+      .status,
+    400,
+  );
+
+  await request.DELETE(`/_/ai/liked/${stories[0].id}`).send();
+  deepEqual(
+    (await list()).map(({ text }: any) => text),
+    ["La rue est noire."],
+  );
+});

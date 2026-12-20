@@ -74,6 +74,7 @@ export class LessonState {
   }
 
   skipLesson() {
+    this.lesson.advance();
     this.#reset(this.lesson.generate(this.lessonKeys, Lesson.rng));
   }
 
@@ -89,6 +90,7 @@ export class LessonState {
     this.suffix = this.textInput.remaining.map(({ codePoint }) => codePoint);
     if (this.textInput.completed) {
       this.chronometer.stop(event.timeStamp);
+      this.lesson.advance(); // The next lesson continues the text.
       this.#onResult(this.#makeResult(), this.textInput);
     }
     return feedback;
@@ -106,6 +108,7 @@ export class LessonState {
       lines,
       this.textInput.pos,
       this.lesson.sentenceEnds,
+      this.lesson.clauseEnds,
     );
   }
 

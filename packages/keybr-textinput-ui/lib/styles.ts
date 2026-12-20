@@ -49,8 +49,12 @@ const syntaxStyles = {
   comment: { color: "var(--syntax-comment)" },
   /* A letter that is not unlocked yet. */
   locked: { color: "var(--syntax-keyword)" },
-  /* The sentence to type now, and the other ones. */
+  /*
+   * The part of the sentence to type now, up to the next comma, the rest of
+   * the sentence, and the other sentences.
+   */
   current: { color: "var(--textinput--current__color)" },
+  sentence: { color: "var(--textinput--sentence__color)" },
   later: { color: "var(--textinput--later__color)" },
 } as Record<string, CSSProperties>;
 

@@ -26,6 +26,7 @@
   when
   (luma(@primary) < luma(@secondary)) {
   --textinput--current__color: lighten(@secondary, 18);
+  --textinput--sentence__color: lighten(@secondary, 8);
   --textinput--later__color: @secondary;
 }
 
@@ -34,6 +35,7 @@
   when
   (luma(@primary) >= luma(@secondary)) {
   --textinput--current__color: darken(@secondary, 10);
+  --textinput--sentence__color: mix(@primary, @secondary, 10);
   --textinput--later__color: mix(@primary, @secondary, 25);
 }
 

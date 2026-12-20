@@ -8,14 +8,20 @@ import { Lesson } from "./lesson.ts";
 import { lessonProps } from "./settings.ts";
 import { Target } from "./target.ts";
 import { generateFragment } from "./text/fragment.ts";
-import { findLastWords, findSentenceEnds } from "./text/sentences.ts";
+import {
+  findLastWords,
+  findSentenceEnds,
+  splitProseClauses,
+} from "./text/sentences.ts";
 import { randomWords, uniqueWords, wordSequence } from "./text/words.ts";
 
 export class CustomTextLesson extends Lesson {
   readonly wordList: readonly string[];
   wordIndex = 0;
   #lastWords: ReadonlySet<number> | null = null;
+  #lastClauseWords: ReadonlySet<number> | null = null;
   #sentenceEnds: readonly number[] = [];
+  #clauseEnds: readonly number[] = [];
 
   constructor(settings: Settings, keyboard: Keyboard, model: PhoneticModel) {
     super(settings, keyboard, model);
@@ -47,6 +53,16 @@ export class CustomTextLesson extends Lesson {
             (this.#lastWords ??= this.#findLastWords()),
           )
         : [];
+    this.#clauseEnds =
+      this.#sentenceEnds.length > 0 &&
+      this.settings.get(lessonProps.highlightClause)
+        ? findSentenceEnds(
+            fragment,
+            firstWord,
+            length,
+            (this.#lastClauseWords ??= this.#findLastWords(splitProseClauses)),
+          )
+        : [];
     return fragment;
   }
 
@@ -54,11 +70,16 @@ export class CustomTextLesson extends Lesson {
     return this.#sentenceEnds;
   }
 
-  #findLastWords() {
+  override get clauseEnds() {
+    return this.#clauseEnds;
+  }
+
+  #findLastWords(split?: (paragraph: string) => readonly string[]) {
     return findLastWords(
       this.settings.get(lessonProps.customText.content).split(/\n\s*\n/),
       this.#makeFilter(),
       /* emptyLength= */ 0,
+      split,
     );
   }
 

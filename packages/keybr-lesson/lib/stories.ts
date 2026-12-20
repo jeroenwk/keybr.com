@@ -48,6 +48,16 @@ export type StoriesState =
 
 const ready: StoriesState = { type: "ready" };
 
+/** A story which is typed in parts, one part per lesson. */
+type Current = {
+  readonly story: Story;
+  readonly sentences: readonly string[];
+  /** The first sentence of the part to type. */
+  start: number;
+  /** After the last sentence of the part to type. */
+  end: number;
+};
+
 /**
  * Writing a story takes a while, but a lesson text is needed immediately.
  * So the next story is written while the current one is being typed.
@@ -57,6 +67,7 @@ export class Stories {
   readonly #listeners = new Set<() => void>();
   readonly #previous: string[] = [];
   #key = "";
+  #current: Current | null = null;
   #next: Story | null = null;
   #pending: AbortController | null = null;
   #waiting: StoryRequest | null = null; // The lesson has no story to show.
@@ -76,19 +87,93 @@ export class Stories {
   /** Whether there is a story to type, or why not. */
   readonly getState = (): StoriesState => this.#state;
 
+  /** The story which is being typed, or null if none. */
+  readonly getCurrent = (): Story | null => this.#current?.story ?? null;
+
   /**
-   * Returns the next story, and starts writing the one after that. Returns
-   * null if the next story is not ready, then the state tells when it is.
+   * Returns the sentences to type in the next lesson: the next part of the
+   * current story, or the beginning of the next story. A part ends with a
+   * sentence and has about the given number of words, at least one sentence.
+   * Returns null if the next story is not ready, then the state tells when
+   * it is. The same part is returned until it is typed, see `advance()`.
    */
-  take(request: StoryRequest): Story | null {
+  part(
+    request: StoryRequest,
+    words: number,
+  ): { readonly story: Story; readonly sentences: readonly string[] } | null {
+    this.#checkKey(request);
+    let current = this.#current;
+    if (current == null || current.start >= current.sentences.length) {
+      const story = this.take(request);
+      if (story == null) {
+        return null;
+      }
+      current = this.#begin(story);
+    }
+    const { sentences, start } = current;
+    const lengths = sentences.map(countWords);
+    let end = start;
+    let count = 0;
+    while (end < sentences.length && (end === start || count < words)) {
+      count += lengths[end];
+      end += 1;
+    }
+    // Not a tiny last part.
+    const rest = lengths.slice(end).reduce((a, b) => a + b, 0);
+    if (rest > 0 && rest < words / 3) {
+      end = sentences.length;
+    }
+    current.end = end;
+    return { story: current.story, sentences: sentences.slice(start, end) };
+  }
+
+  /** The last part was typed or skipped, the next part follows it. */
+  advance(): void {
+    if (this.#current != null) {
+      this.#current.start = this.#current.end;
+    }
+  }
+
+  /** Types the given story next, from its beginning. */
+  load(story: Story): void {
+    this.#begin(story);
+  }
+
+  #begin(story: Story): Current {
+    const current: Current = {
+      story,
+      sentences: splitSentences(story.text.trim()).filter(
+        (sentence) => sentence.trim() !== "",
+      ),
+      start: 0,
+      end: 0,
+    };
+    this.#current = current;
+    this.#notify();
+    return current;
+  }
+
+  #checkKey(request: StoryRequest): void {
     const key = keyOf(request);
     if (this.#key !== key) {
-      // The settings were changed.
+      if (this.#key !== "") {
+        // The settings were changed, the current story is not usable.
+        this.#current = null;
+        this.#notify();
+      }
       this.#key = key;
       this.#next = null;
       this.#pending?.abort();
       this.#pending = null;
     }
+  }
+
+  /**
+   * Returns the next story, and starts writing the one after that. Returns
+   * null if the next story is not ready, then the state tells when it is.
+   */
+  take(request: StoryRequest): Story | null {
+    this.#checkKey(request);
     const story = this.#next;
     this.#next = null;
     if (story != null && isUsable(story.text, request)) {
@@ -152,6 +237,10 @@ export class Stories {
       return;
     }
     this.#state = state;
+    this.#notify();
+  }
+
+  #notify(): void {
     // Not immediately, a lesson can be created while rendering a component.
     queueMicrotask(() => {
       for (const listener of this.#listeners) {
@@ -196,6 +285,10 @@ function isUsable(text: string, request: StoryRequest): boolean {
       text.normalize().toLocaleLowerCase(request.language),
     ) <= request.maxLocked
   );
+}
+
+function countWords(text: string): number {
+  return text.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length;
 }
 
 export function splitSentences(text: string): string[] {

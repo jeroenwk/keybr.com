@@ -1,4 +1,5 @@
 import { type KeyId } from "@keybr/keyboard";
+import { AiLesson } from "@keybr/lesson";
 import { names } from "@keybr/lesson-ui";
 import { Screen } from "@keybr/pages-shared";
 import { enumProp, Preferences } from "@keybr/settings";
@@ -91,6 +92,7 @@ export class Presenter extends PureComponent<Props, State> {
       handleHelp,
       handleTourClose,
     } = this;
+    const aiLesson = state.lesson instanceof AiLesson ? state.lesson : null;
     switch (view) {
       case View.Normal:
         return (
@@ -102,6 +104,7 @@ export class Presenter extends PureComponent<Props, State> {
             toggledKeys={ModifierState.modifiers}
             controls={
               <Controls
+                aiLesson={aiLesson}
                 freePractice={freePractice}
                 onChangeView={handleChangeView}
                 onResetLesson={handleResetLesson}
@@ -138,6 +141,7 @@ export class Presenter extends PureComponent<Props, State> {
             depressedKeys={depressedKeys}
             controls={
               <Controls
+                aiLesson={aiLesson}
                 freePractice={freePractice}
                 onChangeView={handleChangeView}
                 onResetLesson={handleResetLesson}
@@ -173,6 +177,7 @@ export class Presenter extends PureComponent<Props, State> {
             depressedKeys={depressedKeys}
             controls={
               <Controls
+                aiLesson={aiLesson}
                 freePractice={freePractice}
                 onChangeView={handleChangeView}
                 onResetLesson={handleResetLesson}

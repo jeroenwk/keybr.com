@@ -124,3 +124,52 @@ test("a story can have some locked letters", async () => {
   await tick();
   deepEqual(stories.take(some), { text: "un chat est sur la route noire" });
 });
+
+test("type a story in parts", async () => {
+  const { calls, stories } = setup();
+  const text = "La rue noire. Il lit tout. Elle est seule. Une rose rare. Oui.";
+  isNull(stories.part(request, 6));
+  calls[0].resolve({ text });
+  await tick();
+  const part = () => stories.part(request, 6)?.sentences.join(" ");
+  equal(part(), "La rue noire. Il lit tout.");
+  // The same part until it is typed.
+  equal(part(), "La rue noire. Il lit tout.");
+  equal(stories.getCurrent()?.text, text);
+  stories.advance();
+  // The last sentence is too short for a part of its own.
+  equal(part(), "Elle est seule. Une rose rare. Oui.");
+  equal(calls.length, 2); // The next story is written meanwhile.
+  stories.advance();
+  isNull(stories.part(request, 6));
+  calls[1].resolve({ text: "Une autre." });
+  await tick();
+  equal(part(), "Une autre.");
+});
+
+test("a part has at least one sentence", async () => {
+  const { calls, stories } = setup();
+  stories.part(request, 1);
+  calls[0].resolve({ text: "Il lit tout seul. Elle est sans nous." });
+  await tick();
+  deepEqual(stories.part(request, 1)?.sentences, ["Il lit tout seul."]);
+});
+
+test("load a story", async () => {
+  const { calls, stories } = setup();
+  stories.load({ text: "Une histoire aimée. Avec deux phrases." });
+  deepEqual(stories.part(request, 3)?.sentences, ["Une histoire aimée."]);
+  equal(calls.length, 0);
+  stories.advance();
+  deepEqual(stories.part(request, 3)?.sentences, ["Avec deux phrases."]);
+});
+
+test("other story settings drop the current story", async () => {
+  const { calls, stories } = setup();
+  stories.part(request, 100);
+  calls[0].resolve({ text: "Une rue." });
+  await tick();
+  equal(stories.part(request, 100)?.sentences.length, 1);
+  isNull(stories.part({ ...request, age: 8 }, 100));
+  isNull(stories.getCurrent());
+});

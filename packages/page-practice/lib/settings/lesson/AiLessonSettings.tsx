@@ -27,6 +27,7 @@ import { AiKeyProp } from "./AiKeyProp.tsx";
 import * as styles from "./AiLessonSettings.module.less";
 import { AiStoryPreview } from "./AiStoryPreview.tsx";
 import { HighlightSentenceProp } from "./HighlightSentenceProp.tsx";
+import { LikedStoriesSettings } from "./LikedStoriesSettings.tsx";
 import { TargetSpeedProp } from "./TargetSpeedProp.tsx";
 
 export function AiLessonSettings({
@@ -73,6 +74,7 @@ export function AiLessonSettings({
         <TargetSpeedProp />
       </FieldSet>
       <AiStoryPreview lesson={lesson} />
+      <LikedStoriesSettings lesson={lesson} />
     </>
   );
 }
@@ -167,7 +169,9 @@ function ModelProps(): ReactNode {
 function SizeProp(): ReactNode {
   const { formatNumber } = useIntlNumbers();
   const { settings, updateSettings } = useSettings();
-  const { size } = lessonProps.ai;
+  const { size, lessonSize } = lessonProps.ai;
+  const storyWords = settings.get(size);
+  const lessonWords = Math.min(settings.get(lessonSize), storyWords);
   return (
     <>
       <FieldList>
@@ -182,17 +186,54 @@ function SizeProp(): ReactNode {
             size={16}
             min={size.min}
             max={size.max}
-            step={5}
-            value={settings.get(size)}
+            step={10}
+            value={storyWords}
             onChange={(value) => {
               updateSettings(settings.set(size, value));
             }}
           />
         </Field>
         <Field>
-          <Value value={formatNumber(settings.get(size))} />
+          <Value value={formatNumber(storyWords)} />
         </Field>
       </FieldList>
+      <FieldList>
+        <Field>
+          <FormattedMessage
+            id="t_Lesson_length_in_words:"
+            defaultMessage="Lesson length in words:"
+          />
+        </Field>
+        <Field>
+          <Range
+            size={16}
+            min={lessonSize.min}
+            max={storyWords}
+            step={5}
+            value={lessonWords}
+            onChange={(value) => {
+              updateSettings(
+                settings.set(
+                  lessonSize,
+                  // The whole story, also when it gets longer.
+                  value >= storyWords ? lessonSize.max : value,
+                ),
+              );
+            }}
+          />
+        </Field>
+        <Field>
+          <Value value={formatNumber(lessonWords)} />
+        </Field>
+      </FieldList>
+      <Explainer>
+        <Description>
+          <FormattedMessage
+            id="settings.aiLessonSize.description"
+            defaultMessage="A story that is longer than a lesson continues in the next lessons. A lesson ends with a sentence, so its length can differ a little."
+          />
+        </Description>
+      </Explainer>
     </>
   );
 }

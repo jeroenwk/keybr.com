@@ -22,23 +22,35 @@ export function splitProse(text: string): string[] {
 }
 
 /**
+ * Splits a sentence to the parts between the commas, semicolons and colons,
+ * each with its punctuation.
+ */
+export function splitClauses(sentence: string): string[] {
+  return sentence
+    .split(/(?<=\p{L}[,;:]["'”’»)\]]*)\s+/u)
+    .filter((clause) => clause !== "");
+}
+
+/**
  * Finds the last words of the sentences. Returns the indexes of these words in
  * the list of all words of the given paragraphs.
  *
  * @param toLessonText Removes the unused characters. This can remove the
  *                     punctuation, so the original text is needed here.
  * @param emptyLength How many words an empty paragraph has in the list.
+ * @param split Splits a paragraph to sentences, or to smaller parts.
  */
 export function findLastWords(
   paragraphs: readonly string[],
   toLessonText: (text: string) => string,
   emptyLength: number,
+  split: (paragraph: string) => readonly string[] = splitProse,
 ): ReadonlySet<number> {
   const result = new Set<number>();
   let index = 0;
   for (const paragraph of paragraphs) {
     const start = index;
-    for (const sentence of splitProse(paragraph)) {
+    for (const sentence of split(paragraph)) {
       const { length } = toLessonText(sentence)
         .split(/\s+/)
         .filter((word) => word !== "");
@@ -78,4 +90,9 @@ export function findSentenceEnds(
     }
   });
   return ends;
+}
+
+/** Splits a paragraph to sentences, and these to clauses. */
+export function splitProseClauses(paragraph: string): string[] {
+  return splitProse(paragraph).flatMap(splitClauses);
 }

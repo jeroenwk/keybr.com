@@ -1,4 +1,4 @@
-import { body, controller, http } from "@fastr/controller";
+import { body, controller, http, pathParam } from "@fastr/controller";
 import { Context } from "@fastr/core";
 import { ApplicationError } from "@fastr/errors";
 import { injectable } from "@fastr/invert";
@@ -11,6 +11,7 @@ import { type AuthState } from "../auth/index.ts";
 import { zod } from "../auth/zod.ts";
 import { makeChat } from "./client.ts";
 import { ApiKeysDatabase } from "./keys.ts";
+import { LikedStoriesDatabase } from "./liked.ts";
 import { writeStory } from "./story.ts";
 
 const ids = (all: Iterable<{ readonly id: string }>) =>
@@ -36,7 +37,7 @@ const TStory = z.object({
   model: ids(AiModel.ALL),
   effort: ids(AiEffort.ALL),
   language: ids(Language.ALL),
-  size: z.number().int().min(20).max(200),
+  size: z.number().int().min(20).max(1000),
   letters: z.string().min(1).max(256),
   focus: z.string().max(4).nullable(),
   punctuation: z.boolean(),
@@ -51,11 +52,20 @@ const TStory = z.object({
 });
 type TStory = z.infer<typeof TStory>;
 
+const TLiked = z.object({
+  text: z.string().trim().min(1).max(20_000),
+  language: ids(Language.ALL),
+});
+type TLiked = z.infer<typeof TLiked>;
+
 /** Stories written by an AI model, with the API key of the user. */
 @injectable()
 @controller()
 export class Controller {
-  constructor(readonly keys: ApiKeysDatabase) {}
+  constructor(
+    readonly keys: ApiKeysDatabase,
+    readonly liked: LikedStoriesDatabase,
+  ) {}
 
   /** Tells which keys are saved. The keys itself are never sent back. */
   @http.GET("/_/ai/keys")
@@ -73,6 +83,32 @@ export class Controller {
     const { id } = ctx.state.requireUser();
     await this.keys.set(id!, server, key);
     ctx.response.body = { servers: Object.keys(await this.keys.get(id!)) };
+  }
+
+  /** The liked stories, newest first. */
+  @http.GET("/_/ai/liked")
+  async getLiked(ctx: Context<RouterState & AuthState>) {
+    const { id } = ctx.state.requireUser();
+    ctx.response.body = { stories: await this.liked.get(id!) };
+    ctx.response.headers.set("Cache-Control", "private, no-cache");
+  }
+
+  @http.POST("/_/ai/liked")
+  async addLiked(
+    ctx: Context<RouterState & AuthState>,
+    @body.json(zod(TLiked), { maxLength: 100_000 }) story: TLiked,
+  ) {
+    const { id } = ctx.state.requireUser();
+    ctx.response.body = { stories: await this.liked.add(id!, story) };
+  }
+
+  @http.DELETE("/_/ai/liked/{storyId:[a-z0-9-]+}")
+  async removeLiked(
+    ctx: Context<RouterState & AuthState>,
+    @pathParam("storyId") storyId: string,
+  ) {
+    const { id } = ctx.state.requireUser();
+    ctx.response.body = { stories: await this.liked.remove(id!, storyId) };
   }
 
   @http.POST("/_/ai/story")
