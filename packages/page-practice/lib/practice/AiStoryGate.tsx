@@ -29,6 +29,13 @@ export function AiStoryGate({
   const { settings, updateSettings } = useSettings();
   const { setView } = useView(views);
   const state = useSyncExternalStore(stories.subscribe, stories.getState);
+  useEffect(() => {
+    // Back from the settings, where the API key may have been added: try
+    // again instead of showing the error of the last attempt.
+    if (stories.getState().type === "error") {
+      stories.retry();
+    }
+  }, [stories]);
   const { unlocked, needed } = lesson.countLetters(lesson.update(keyStatsMap));
 
   const settingsButton = (

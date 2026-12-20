@@ -13,7 +13,12 @@ import { AiStoryGate } from "./AiStoryGate.tsx";
 
 function setup(numWords: number) {
   const calls: ((story: Story | Error) => void)[] = [];
-  const stories = new Stories(
+  const stories = makeStories(calls);
+  return { ...show(stories, numWords), calls };
+}
+
+function makeStories(calls: ((story: Story | Error) => void)[]) {
+  return new Stories(
     () =>
       new Promise((resolve, reject) => {
         calls.push((story) => {
@@ -25,6 +30,9 @@ function setup(numWords: number) {
         });
       }),
   );
+}
+
+function show(stories: Stories, numWords: number) {
   const settings = new Settings();
   const lesson = new AiLesson(
     settings,
@@ -46,7 +54,7 @@ function setup(numWords: number) {
     </FakeIntlProvider>,
   );
   const text = () => r.container.textContent!;
-  return { calls, r, text };
+  return { r, text };
 }
 
 test("wait for a story", async () => {
@@ -66,6 +74,25 @@ test("wait for a story", async () => {
   includes(text(), "abba");
   isNull(r.queryByText("is being written", { exact: false }));
   r.unmount();
+});
+
+test("try again when shown again after an error", async () => {
+  const calls: ((story: Story | Error) => void)[] = [];
+  const stories = makeStories(calls);
+  const first = show(stories, 400);
+  await act(async () => {
+    calls[0](new Error("No API key"));
+  });
+  includes(first.text(), "No API key");
+  first.r.unmount(); // Gone to the settings to add the key.
+  const second = show(stories, 400);
+  await act(async () => {});
+  includes(second.text(), "is being written");
+  await act(async () => {
+    calls[1]({ text: "Abba." });
+  });
+  includes(second.text(), "abba");
+  second.r.unmount();
 });
 
 test("not enough letters", () => {
