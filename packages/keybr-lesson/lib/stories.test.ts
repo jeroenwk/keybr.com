@@ -1,0 +1,110 @@
+import { test } from "node:test";
+import { deepEqual, equal, isNull } from "rich-assert";
+import { Stories, type Story, type StoryRequest } from "./stories.ts";
+
+const request: StoryRequest = {
+  server: "zai-api",
+  model: "glm-5.4",
+  effort: "low",
+  language: "fr",
+  size: 40,
+  letters: "eirnutsalo",
+  focus: null,
+  punctuation: false,
+  plainAccents: false,
+  review: false,
+  words: [],
+  previous: [],
+};
+
+function setup() {
+  const calls: {
+    request: StoryRequest;
+    signal: AbortSignal;
+    resolve: (story: Story) => void;
+    reject: (error: Error) => void;
+  }[] = [];
+  const stories = new Stories(
+    (request, signal) =>
+      new Promise((resolve, reject) => {
+        calls.push({ request, signal, resolve, reject });
+      }),
+  );
+  return { calls, stories };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("write the next story while typing the current one", async () => {
+  const { calls, stories } = setup();
+  let events = 0;
+  stories.subscribe(() => {
+    events += 1;
+  });
+
+  isNull(stories.take(request));
+  equal(stories.getState().type, "writing");
+  equal(calls.length, 1);
+  calls[0].resolve({ text: "la rue est noire." });
+  await tick();
+  equal(stories.getState().type, "ready");
+  equal(events, 2);
+
+  deepEqual(stories.take(request), { text: "la rue est noire." });
+  equal(calls.length, 2);
+  deepEqual(calls[1].request.previous, ["la rue est noire."]);
+  equal(stories.getState().type, "ready");
+
+  // Completed before the next story is ready.
+  isNull(stories.take(request));
+  equal(calls.length, 2);
+  equal(stories.getState().type, "writing");
+  calls[1].resolve({ text: "il est tout seul." });
+  await tick();
+  deepEqual(stories.take(request), { text: "il est tout seul." });
+});
+
+test("a story remains usable with more letters, but not with less", async () => {
+  const { calls, stories } = setup();
+  stories.take(request);
+  calls[0].resolve({ text: "Il est tout seul." });
+  await tick();
+  deepEqual(stories.take({ ...request, letters: request.letters + "é" }), {
+    text: "Il est tout seul.",
+  });
+  calls[1].resolve({ text: "été" });
+  await tick();
+  isNull(stories.take(request));
+});
+
+test("start over when the settings are changed", async () => {
+  const { calls, stories } = setup();
+  stories.take(request);
+  isNull(stories.take({ ...request, size: 100 }));
+  equal(calls.length, 2);
+  equal(calls[0].signal.aborted, true);
+  calls[0].resolve({ text: "non" });
+  await tick();
+  equal(stories.getState().type, "writing");
+});
+
+test("show an error only if a story is needed", async () => {
+  const { calls, stories } = setup();
+  stories.take(request);
+  calls[0].reject(new Error("one"));
+  await tick();
+  const state = stories.getState();
+  equal(state.type === "error" && state.error.message, "one");
+  stories.retry();
+  equal(stories.getState().type, "writing");
+  calls[1].resolve({ text: "oui" });
+  await tick();
+
+  deepEqual(stories.take(request), { text: "oui" });
+  calls[2].reject(new Error("two"));
+  await tick();
+  equal(stories.getState().type, "ready");
+  isNull(stories.take(request)); // Tries again.
+  equal(calls.length, 4);
+  equal(stories.getState().type, "writing");
+});

@@ -23,6 +23,19 @@ export class DataDir {
   }
 
   /**
+   * Returns the full path to a file with the API keys of the given user id.
+   */
+  userKeysFile(userId: number): string {
+    const s = String(userId).padStart(9, "0");
+    return this.dataPath(
+      "user_keys", //
+      s.substring(0, 3),
+      s.substring(3, 6),
+      s,
+    );
+  }
+
+  /**
    * Returns the full path to a user stats file for the given user id.
    */
   userStatsFile(userId: number): string {

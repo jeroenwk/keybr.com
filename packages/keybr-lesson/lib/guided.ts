@@ -4,6 +4,7 @@ import { Filter, Letter, type PhoneticModel } from "@keybr/phonetic-model";
 import { type RNGStream } from "@keybr/rand";
 import { type KeyStatsMap } from "@keybr/result";
 import { type Settings } from "@keybr/settings";
+import { type StyledText } from "@keybr/textinput";
 import { Dictionary, filterWordList } from "./dictionary.ts";
 import { LessonKey, LessonKeys } from "./key.ts";
 import { Lesson } from "./lesson.ts";
@@ -36,6 +37,14 @@ export class GuidedLesson extends Lesson {
 
   override get letters() {
     return this.model.letters;
+  }
+
+  /**
+   * Whether an unlocked letter, which was not learned yet, is locked again
+   * when the speed of the previous letters decreases.
+   */
+  protected get canLockAgain(): boolean {
+    return true;
   }
 
   override update(keyStatsMap: KeyStatsMap) {
@@ -75,7 +84,7 @@ export class GuidedLesson extends Lesson {
         continue;
       }
 
-      if (recoverKeys) {
+      if (recoverKeys && this.canLockAgain) {
         if (includedKeys.every((key) => (key.confidence ?? 0) >= 1)) {
           // Include a new key only when all the previous keys
           // are now above the target speed.
@@ -107,7 +116,7 @@ export class GuidedLesson extends Lesson {
     return lessonKeys;
   }
 
-  override generate(lessonKeys: LessonKeys, rng: RNGStream) {
+  override generate(lessonKeys: LessonKeys, rng: RNGStream): StyledText {
     const filter = new Filter(
       lessonKeys.findIncludedKeys(),
       lessonKeys.findFocusedKey(),

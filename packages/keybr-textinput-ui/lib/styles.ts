@@ -47,6 +47,8 @@ const syntaxStyles = {
   string: { color: "var(--syntax-string)" },
   number: { color: "var(--syntax-number)" },
   comment: { color: "var(--syntax-comment)" },
+  /* A letter that is not unlocked yet. */
+  locked: { color: "var(--syntax-keyword)" },
 } as Record<string, CSSProperties>;
 
 export function getCursorStyle(

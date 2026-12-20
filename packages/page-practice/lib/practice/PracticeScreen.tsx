@@ -1,12 +1,13 @@
 import { catchError } from "@keybr/debug";
 import { KeyboardProvider } from "@keybr/keyboard";
 import { schedule } from "@keybr/lang";
-import { type Lesson } from "@keybr/lesson";
+import { AiLesson, type Lesson } from "@keybr/lesson";
 import { LessonLoader } from "@keybr/lesson-loader";
 import { LoadingProgress } from "@keybr/pages-shared";
 import { type Result, useResults } from "@keybr/result";
 import { useSettings } from "@keybr/settings";
 import { useEffect, useMemo, useState } from "react";
+import { AiStoryGate } from "./AiStoryGate.tsx";
 import { Controller } from "./Controller.tsx";
 import { displayEvent, Progress } from "./state/index.ts";
 
@@ -26,7 +27,7 @@ function ProgressUpdater({ lesson }: { readonly lesson: Lesson }) {
   if (progress == null) {
     return <LoadingProgress total={total} current={current} />;
   } else {
-    return (
+    const controller = (
       <Controller
         progress={progress}
         onResult={(result) => {
@@ -36,6 +37,13 @@ function ProgressUpdater({ lesson }: { readonly lesson: Lesson }) {
           }
         }}
       />
+    );
+    return lesson instanceof AiLesson ? (
+      <AiStoryGate lesson={lesson} keyStatsMap={progress.keyStatsMap}>
+        {controller}
+      </AiStoryGate>
+    ) : (
+      controller
     );
   }
 }

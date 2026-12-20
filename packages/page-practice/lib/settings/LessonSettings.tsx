@@ -1,4 +1,5 @@
 import {
+  type AiLesson,
   type BooksLesson,
   type CodeLesson,
   type CustomTextLesson,
@@ -14,7 +15,9 @@ import { type Settings, useSettings } from "@keybr/settings";
 import { Tab, TabList } from "@keybr/widget";
 import { type ReactNode } from "react";
 import { useIntl } from "react-intl";
+import { AiLessonSettings } from "./lesson/AiLessonSettings.tsx";
 import { BooksLessonSettings } from "./lesson/BooksLessonSettings.tsx";
+import { ChronometerSettings } from "./lesson/ChronometerSettings.tsx";
 import { CodeLessonSettings } from "./lesson/CodeLessonSettings.tsx";
 import { CustomTextLessonSettings } from "./lesson/CustomTextLessonSettings.tsx";
 import { DailyGoalSettings } from "./lesson/DailyGoalSettings.tsx";
@@ -72,13 +75,23 @@ export function LessonSettings(): ReactNode {
             defaultMessage: "Numbers",
           })}
         />
+        <Tab
+          label={formatMessage({
+            id: "t_AI_stories",
+            defaultMessage: "AI stories",
+          })}
+        />
       </TabList>
       <LessonLoader>
         {(lesson) => (
           <>
             {tabBody(settings, lesson)}
-            <LessonPreview lesson={lesson} />
+            {/* A story costs money, so it has its own preview on demand. */}
+            {settings.get(lessonProps.type) !== LessonType.AI && (
+              <LessonPreview lesson={lesson} />
+            )}
             <DailyGoalSettings />
+            <ChronometerSettings />
           </>
         )}
       </LessonLoader>
@@ -100,6 +113,8 @@ function tabBody(settings: Settings, lesson: Lesson): ReactNode {
       return <CodeLessonSettings lesson={lesson as CodeLesson} />;
     case LessonType.NUMBERS:
       return <NumbersLessonSettings lesson={lesson as NumbersLesson} />;
+    case LessonType.AI:
+      return <AiLessonSettings lesson={lesson as AiLesson} />;
     default:
       throw new Error();
   }

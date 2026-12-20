@@ -41,7 +41,10 @@ npm run compile
 npm run build -- --no-stats
 
 stop
-if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null; then
+# Another program can have the same port on the loopback address only. That is
+# not a problem, because people connect to the network address.
+if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN | grep -v "127.0.0.1:\|\[::1\]:" |
+  grep -q LISTEN; then
   echo "Port $PORT is in use. Is the keybr desktop app open? Quit it first." >&2
   exit 1
 fi
@@ -84,8 +87,10 @@ set_env MAIL_FROM_ADDRESS user@localhost
 set_env MAIL_FROM_NAME keybr
 
 launchctl bootstrap "$DOMAIN" "$PLIST"
+ADDRESS="$(ipconfig getifaddr "$(route -n get default |
+  awk '/interface:/ { print $2 }')" || echo localhost)"
 for _ in $(seq 60); do
-  if curl -sf -o /dev/null "http://localhost:$PORT/account"; then
+  if curl -sf -o /dev/null "http://$ADDRESS:$PORT/account"; then
     echo "keybr is running: $URL"
     exit 0
   fi

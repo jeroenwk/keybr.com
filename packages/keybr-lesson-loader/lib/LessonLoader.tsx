@@ -3,6 +3,7 @@ import { loadWordList } from "@keybr/content-words";
 import { catchError } from "@keybr/debug";
 import { KeyboardOptions, useKeyboard } from "@keybr/keyboard";
 import {
+  AiLesson,
   BooksLesson,
   CodeLesson,
   CustomTextLesson,
@@ -18,6 +19,7 @@ import { type PhoneticModel } from "@keybr/phonetic-model";
 import { PhoneticModelLoader } from "@keybr/phonetic-model-loader";
 import { useSettings } from "@keybr/settings";
 import { type ReactNode, useEffect, useState } from "react";
+import { stories } from "./stories.ts";
 
 export function LessonLoader({
   children,
@@ -108,6 +110,16 @@ function useLoader(model: PhoneticModel): Lesson | null {
         case LessonType.NUMBERS: {
           if (!didCancel) {
             setResult(new NumbersLesson(settings, keyboard, model));
+          }
+          break;
+        }
+        case LessonType.AI: {
+          const { language } = KeyboardOptions.from(settings);
+          const wordList = await loadWordList(language);
+          if (!didCancel) {
+            setResult(
+              new AiLesson(settings, keyboard, model, wordList, stories),
+            );
           }
           break;
         }

@@ -1,6 +1,7 @@
 import { Tasks } from "@keybr/lang";
-import { type LessonKey } from "@keybr/lesson";
+import { type LessonKey, lessonProps } from "@keybr/lesson";
 import {
+  ChronometerRow,
   CurrentKeyRow,
   DailyGoalRow,
   GaugeRow,
@@ -15,7 +16,15 @@ import { KeyExtendedDetails } from "./KeyExtendedDetails.tsx";
 import { type LessonState } from "./state/index.ts";
 
 export const Indicators = memo(function Indicators({
-  state: { keyStatsMap, summaryStats, lessonKeys, streakList, dailyGoal },
+  state: {
+    settings,
+    keyStatsMap,
+    summaryStats,
+    lessonKeys,
+    streakList,
+    dailyGoal,
+    chronometer,
+  },
 }: {
   readonly state: LessonState;
 }): ReactNode {
@@ -68,6 +77,9 @@ export const Indicators = memo(function Indicators({
       <StreakListRow streakList={streakList} names={names} />
       {dailyGoal.goal > 0 && (
         <DailyGoalRow dailyGoal={dailyGoal} names={names} />
+      )}
+      {settings.get(lessonProps.chronometer) && (
+        <ChronometerRow chronometer={chronometer} />
       )}
       {(state.type === "visible" || state.type === "visible-out") && (
         <Portal>

@@ -1,6 +1,7 @@
 import { allToRoutes } from "@fastr/controller";
 import { type Middleware } from "@fastr/core";
 import { Router } from "@fastr/middleware-router";
+import { Controller as AiController } from "./ai/index.ts";
 import { Controller as AuthController } from "./auth/index.ts";
 import { Controller as CheckoutController } from "./checkout/index.ts";
 import { Controller as GameController } from "./game/index.ts";
@@ -16,6 +17,7 @@ export function mainRoutes(): Middleware<any> {
   return new Router()
     .registerAll(
       allToRoutes(
+        AiController,
         AuthController,
         CheckoutController,
         HighScoresController,

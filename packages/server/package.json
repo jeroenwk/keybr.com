@@ -6,9 +6,12 @@
   "dependencies": {
     "@keybr/assets": "*",
     "@keybr/config": "*",
+    "@keybr/content-words": "*",
     "@keybr/database": "*",
     "@keybr/highscores": "*",
     "@keybr/intl": "*",
+    "@keybr/keyboard": "*",
+    "@keybr/lesson": "*",
     "@keybr/logger": "*",
     "@keybr/multiplayer-server": "*",
     "@keybr/multiplayer-shared": "*",

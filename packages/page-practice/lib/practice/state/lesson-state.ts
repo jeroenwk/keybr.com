@@ -5,6 +5,7 @@ import {
   type LessonKeys,
   lessonProps,
 } from "@keybr/lesson";
+import { Chronometer } from "@keybr/lesson-ui";
 import {
   type KeyStatsMap,
   Result,
@@ -39,6 +40,7 @@ export class LessonState {
   readonly streakList: StreakList;
   readonly dailyGoal: DailyGoal;
   readonly lessonKeys: LessonKeys;
+  readonly chronometer: Chronometer;
 
   lastLesson: LastLesson | null = null;
 
@@ -50,8 +52,10 @@ export class LessonState {
   constructor(
     progress: Progress,
     onResult: (result: Result, textInput: TextInput) => void,
+    chronometer: Chronometer = new Chronometer(),
   ) {
     this.#onResult = onResult;
+    this.chronometer = chronometer;
     this.settings = progress.settings;
     this.lesson = progress.lesson;
     this.textInputSettings = toTextInputSettings(this.settings);
@@ -73,16 +77,24 @@ export class LessonState {
   }
 
   onInput(event: IInputEvent): Feedback {
+    if (
+      event.inputType === "appendChar" ||
+      event.inputType === "appendLineBreak"
+    ) {
+      this.chronometer.start(event.timeStamp);
+    }
     const feedback = this.textInput.onInput(event);
     this.lines = this.textInput.lines;
     this.suffix = this.textInput.remaining.map(({ codePoint }) => codePoint);
     if (this.textInput.completed) {
+      this.chronometer.stop(event.timeStamp);
       this.#onResult(this.#makeResult(), this.textInput);
     }
     return feedback;
   }
 
   #reset(fragment: StyledText) {
+    this.chronometer.reset();
     this.textInput = new TextInput(fragment, this.textInputSettings);
     this.lines = this.textInput.lines;
     this.suffix = this.textInput.remaining.map(({ codePoint }) => codePoint);

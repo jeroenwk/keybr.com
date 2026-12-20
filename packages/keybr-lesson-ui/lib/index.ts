@@ -1,4 +1,6 @@
 export * from "./Calendar.tsx";
+export * from "./chronometer.ts";
+export * from "./ChronometerRow.tsx";
 export * from "./CurrentKey.tsx";
 export * from "./DailyGoal.tsx";
 export * from "./effort.ts";

@@ -7,6 +7,7 @@ import {
   numberProp,
   stringProp,
 } from "@keybr/settings";
+import { AiEffort, AiModel, AiServer } from "./aioptions.ts";
 import { LessonType } from "./lessontype.ts";
 
 export const lessonProps = {
@@ -54,9 +55,21 @@ export const lessonProps = {
     syntax: itemProp("lesson.code.syntax", Syntax.ALL, Syntax.HTML),
     flags: flagsProp("lesson.code.flags", Syntax.FLAGS),
   } as const,
+  ai: {
+    server: itemProp("lesson.ai.server", AiServer.ALL, AiServer.ZAI_CODING),
+    model: itemProp("lesson.ai.model", AiModel.ALL, AiModel.GLM_5_4),
+    effort: itemProp("lesson.ai.effort", AiEffort.ALL, AiEffort.LOW),
+    size: numberProp("lesson.ai.size", 40, { min: 20, max: 200 }),
+    extraLetters: numberProp("lesson.ai.extraLetters", 0, { min: 0, max: 5 }),
+    lettersOnly: booleanProp("lesson.ai.lettersOnly", true),
+    lowercase: booleanProp("lesson.ai.lowercase", true),
+    plainAccents: booleanProp("lesson.ai.plainAccents", false),
+    review: booleanProp("lesson.ai.review", true),
+  } as const,
   capitals: numberProp("lesson.capitals", 0, { min: 0, max: 1 }),
   punctuators: numberProp("lesson.punctuators", 0, { min: 0, max: 1 }),
   repeatWords: numberProp("lesson.repeatWords", 1, { min: 1, max: 10 }),
   targetSpeed: numberProp("lesson.targetSpeed", 175, { min: 75, max: 750 }),
   dailyGoal: numberProp("lesson.dailyGoal", 30, { min: 0, max: 120 }),
+  chronometer: booleanProp("lesson.chronometer", false),
 } as const;

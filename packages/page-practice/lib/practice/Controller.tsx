@@ -1,4 +1,8 @@
+// The lesson state is created while rendering, on purpose, see useLessonState.
+/* eslint-disable react-hooks/refs, react-hooks/set-state-in-render */
+
 import { type KeyId, useKeyboard } from "@keybr/keyboard";
+import { Chronometer } from "@keybr/lesson-ui";
 import { type Result } from "@keybr/result";
 import { type LineList } from "@keybr/textinput";
 import { addKey, deleteKey, emulateLayout } from "@keybr/textinput-events";
@@ -10,6 +14,7 @@ import {
   useWindowEvent,
 } from "@keybr/widget";
 import { memo, type ReactNode, useMemo, useRef, useState } from "react";
+import { useFreePractice } from "./free-practice.ts";
 import { Presenter } from "./Presenter.tsx";
 import {
   type LastLesson,
@@ -25,6 +30,7 @@ export const Controller = memo(function Controller({
   readonly progress: Progress;
   readonly onResult: (result: Result) => void;
 }): ReactNode {
+  const [freePractice, setFreePractice] = useFreePractice();
   const {
     state,
     handleResetLesson,
@@ -32,7 +38,11 @@ export const Controller = memo(function Controller({
     handleKeyDown,
     handleKeyUp,
     handleInput,
-  } = useLessonState(progress, onResult);
+  } = useLessonState(progress, (result) => {
+    if (!freePractice) {
+      onResult(result);
+    }
+  });
   useHotkeys({
     ["Ctrl+ArrowLeft"]: handleResetLesson,
     ["Ctrl+ArrowRight"]: handleSkipLesson,
@@ -43,11 +53,17 @@ export const Controller = memo(function Controller({
   useDocumentEvent("visibilitychange", handleResetLesson);
   return (
     <Presenter
+      freePractice={freePractice}
       state={state}
       lines={state.lines}
       depressedKeys={state.depressedKeys}
       onResetLesson={handleResetLesson}
       onSkipLesson={handleSkipLesson}
+      onToggleFreePractice={() => {
+        // Start over, a lesson is either saved as a whole or not at all.
+        handleResetLesson();
+        setFreePractice(!freePractice);
+      }}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
       onInput={handleInput}
@@ -65,17 +81,22 @@ function useLessonState(
   const [, setLines] = useState<LineList>({ text: "", lines: [] }); // Forces UI update.
   const [, setDepressedKeys] = useState<readonly KeyId[]>([]); // Forces UI update.
   const lastLessonRef = useRef<LastLesson | null>(null);
+  const [chronometer] = useState(() => new Chronometer()); // Shared by all lessons.
 
   const onResultRef = useRef(onResult);
   onResultRef.current = onResult;
 
   return useMemo(() => {
     // New lesson.
-    const state = new LessonState(progress, (result, textInput) => {
-      setKey(key + 1);
-      lastLessonRef.current = makeLastLesson(result, textInput.steps);
-      onResultRef.current(result);
-    });
+    const state = new LessonState(
+      progress,
+      (result, textInput) => {
+        setKey(key + 1);
+        lastLessonRef.current = makeLastLesson(result, textInput.steps);
+        onResultRef.current(result);
+      },
+      chronometer,
+    );
     state.lastLesson = lastLessonRef.current;
     setLines(state.lines);
     setDepressedKeys(state.depressedKeys);
@@ -123,5 +144,5 @@ function useLessonState(
       handleKeyUp: onKeyUp,
       handleInput: onInput,
     };
-  }, [progress, keyboard, timeout, key]);
+  }, [progress, keyboard, timeout, key, chronometer]);
 }
