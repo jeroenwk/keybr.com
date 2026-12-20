@@ -11,6 +11,7 @@ const {
   Menu,
   dialog,
   ipcMain,
+  screen,
   shell,
   session,
 } = require("electron");
@@ -313,10 +314,71 @@ function blockNetwork() {
   });
 }
 
+// keybr's text is small on today's high-resolution screens, so the app
+// starts zoomed in. Changing the zoom (Ctrl+=, Ctrl+-, Ctrl+wheel) is
+// remembered; Ctrl+0 goes back to this default.
+const DEFAULT_ZOOM = 1.25;
+const ZOOM_STEPS = [0.8, 0.9, 1, 1.1, 1.25, 1.4, 1.6, 1.8, 2, 2.4, 3];
+
+function zoomFactor() {
+  const zoom = Number(loadSettings().zoomFactor);
+  return zoom >= ZOOM_STEPS[0] && zoom <= ZOOM_STEPS.at(-1)
+    ? zoom
+    : DEFAULT_ZOOM;
+}
+
+function setZoom(zoom) {
+  saveSettings({ ...loadSettings(), zoomFactor: zoom });
+  mainWindow?.webContents.setZoomFactor(zoom);
+}
+
+function zoomBy(direction) {
+  const zoom = zoomFactor();
+  const next =
+    direction > 0
+      ? ZOOM_STEPS.find((step) => step > zoom + 0.001)
+      : ZOOM_STEPS.findLast((step) => step < zoom - 0.001);
+  if (next != null) setZoom(next);
+}
+
+/**
+ * Ctrl+= / Ctrl++ (zoom in), Ctrl+- (zoom out), Ctrl+0 (default size).
+ * Menu accelerators miss some of these keys on layouts such as French AZERTY,
+ * where "-" is on the 6 key and "0" needs Shift, so they are matched here
+ * by the character typed and by the key position, number pad included.
+ */
+function handleZoomKeys(event, input) {
+  if (input.type !== "keyDown" || !(input.control || input.meta) || input.alt) {
+    return;
+  }
+  const { key, code } = input;
+  if (key === "=" || key === "+" || code === "Equal" || code === "NumpadAdd") {
+    zoomBy(1);
+  } else if (key === "-" || code === "Minus" || code === "NumpadSubtract") {
+    zoomBy(-1);
+  } else if (key === "0" || code === "Digit0" || code === "Numpad0") {
+    setZoom(DEFAULT_ZOOM);
+  } else {
+    return;
+  }
+  event.preventDefault();
+}
+
+/** A window size that leaves room for the zoomed-in pages. */
+function windowSize() {
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  return {
+    width: Math.max(800, Math.min(Math.round(1280 * DEFAULT_ZOOM), width - 80)),
+    height: Math.max(
+      600,
+      Math.min(Math.round(860 * DEFAULT_ZOOM), height - 60),
+    ),
+  };
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 860,
+    ...windowSize(),
     minWidth: 800,
     minHeight: 600,
     title: "keybr",
@@ -338,6 +400,15 @@ function createWindow() {
           `Starting keybr…</body></html>`,
       ),
   );
+  // Every page load resets the zoom, so set it again each time.
+  mainWindow.webContents.on("did-finish-load", () => {
+    mainWindow?.webContents.setZoomFactor(zoomFactor());
+  });
+  mainWindow.webContents.on("before-input-event", handleZoomKeys);
+  // Ctrl+mouse wheel, and pinch on a touchpad.
+  mainWindow.webContents.on("zoom-changed", (_event, direction) => {
+    zoomBy(direction === "in" ? 1 : -1);
+  });
   // Links to other websites open in the normal browser, not in the app.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (!isLocal(url) && /^https?:/.test(url)) shell.openExternal(url);
@@ -367,9 +438,26 @@ function buildMenu() {
         },
         { role: "reload" },
         { type: "separator" },
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
+        // The keys are handled in handleZoomKeys(), which works with every
+        // keyboard layout; the menu only shows them.
+        {
+          label: "Default Size",
+          accelerator: "CmdOrCtrl+0",
+          registerAccelerator: false,
+          click: () => setZoom(DEFAULT_ZOOM),
+        },
+        {
+          label: "Zoom In",
+          accelerator: "CmdOrCtrl+=",
+          registerAccelerator: false,
+          click: () => zoomBy(1),
+        },
+        {
+          label: "Zoom Out",
+          accelerator: "CmdOrCtrl+-",
+          registerAccelerator: false,
+          click: () => zoomBy(-1),
+        },
         { type: "separator" },
         { role: "togglefullscreen" },
         { role: "toggleDevTools" },
