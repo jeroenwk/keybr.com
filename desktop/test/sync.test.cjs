@@ -43,6 +43,7 @@ const fake = {
   uploads: [], // Bodies of POST /_/sync/data.
   failUploads: false,
   settings: { "keyboard.layout": "fr-fr" },
+  account: { id: "abc123", name: "alice" }, // Who is signed in.
 };
 
 function startFakeOnline() {
@@ -64,6 +65,11 @@ function startFakeOnline() {
         }
         fake.uploads.push(Buffer.concat(chunks));
         res.writeHead(204).end();
+      } else if (req.url === "/account") {
+        const user = fake.signedIn ? fake.account : { id: null, name: "anon" };
+        const data = JSON.stringify({ publicUser: user });
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end(`<script>var __PAGE_DATA__ = ${data};</script>`);
       } else if (req.url === "/_/sync/settings") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(fake.settings));
@@ -224,6 +230,48 @@ const tests = [
       assert.equal((await online.status()).state, "signed-out");
       await assert.rejects(
         online.syncLessons(LOCAL, null, { confirm: yes }),
+        /Not signed in/,
+      );
+      fake.signedIn = true;
+    },
+  ],
+  [
+    "the first synced account is linked, then other accounts are refused",
+    async () => {
+      let linked = null;
+      const link = { get: () => linked, set: (a) => (linked = a) };
+      fake.uploads = [];
+      await online.syncLessons(LOCAL, null, { confirm: yes, link });
+      assert.deepEqual(linked, { id: "abc123", name: "alice" });
+      // The same account again: fine.
+      await online.syncLessons(LOCAL, null, { confirm: yes, link });
+      // Another account: refused before anything is downloaded or uploaded.
+      fake.account = { id: "zzz999", name: "bob" };
+      fake.data = Buffer.alloc(0);
+      await assert.rejects(
+        online.syncLessons(LOCAL, null, { confirm: yes, link }),
+        (err) =>
+          err instanceof online.AccountMismatchError &&
+          /alice/.test(err.message) &&
+          /bob/.test(err.message),
+      );
+      await assert.rejects(
+        online.copySettings(LOCAL, { link }),
+        online.AccountMismatchError,
+      );
+      assert.equal(fake.uploads.length, 0);
+      assert.deepEqual(linked, { id: "abc123", name: "alice" });
+      fake.account = { id: "abc123", name: "alice" };
+      fake.data = SAMPLE;
+    },
+  ],
+  [
+    "signed out with a link: reported as not signed in",
+    async () => {
+      const link = { get: () => ({ id: "abc123" }), set: () => {} };
+      fake.signedIn = false;
+      await assert.rejects(
+        online.syncLessons(LOCAL, null, { confirm: yes, link }),
         /Not signed in/,
       );
       fake.signedIn = true;

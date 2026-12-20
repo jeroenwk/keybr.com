@@ -81,20 +81,65 @@ async function status() {
   if (!res.ok) {
     return { state: "offline", message: `HTTP ${res.status}` };
   }
-  return { state: "signed-in", name: await accountName() };
+  const account = await accountInfo();
+  return { state: "signed-in", name: account?.name ?? null };
 }
 
-async function accountName() {
+/** The signed-in keybr.com account, `{ id, name }`, or null if unknown. */
+async function accountInfo() {
   try {
     const res = await onlineFetch("/account");
     const html = await res.text();
     const m = /var __PAGE_DATA__ = (\{.*?\});<\/script>/s.exec(html);
     if (m) {
       const data = JSON.parse(m[1]);
-      return data?.publicUser?.name ?? data?.user?.name ?? null;
+      const user = data?.publicUser ?? data?.user;
+      if (user?.id != null) {
+        return { id: String(user.id), name: user.name ?? null };
+      }
     }
   } catch {}
   return null;
+}
+
+class AccountMismatchError extends Error {
+  constructor(linked, current) {
+    super(
+      `This app’s lessons belong to the keybr.com account ` +
+        `“${linked.name ?? linked.id}”, but you are signed in as ` +
+        `“${current.name ?? current.id}”. Nothing was synced. Sign out, ` +
+        `then sign in with “${linked.name ?? linked.id}”.`,
+    );
+    this.name = "AccountMismatchError";
+  }
+}
+
+/**
+ * The app has a single local profile, so it must only ever sync with one
+ * keybr.com account: the first one it syncs with is remembered (`link`), and
+ * syncing with any other account is refused, so that the typing data of two
+ * accounts is never mixed.
+ *
+ * @param link `{ get(): account | null, set(account) }`, or null for no check.
+ */
+async function checkAccount(link) {
+  if (link == null) return;
+  const current = await accountInfo();
+  if (current == null) {
+    const res = await onlineFetch("/_/sync/settings", { timeout: 8000 });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error("Not signed in to keybr.com.");
+    }
+    throw new Error(
+      "Cannot tell which keybr.com account is signed in. Nothing was synced.",
+    );
+  }
+  const linked = link.get();
+  if (linked == null) {
+    link.set(current);
+  } else if (linked.id !== current.id) {
+    throw new AccountMismatchError(linked, current);
+  }
 }
 
 function signIn(parent, url) {
@@ -193,8 +238,10 @@ async function downloadOnlineData() {
 async function syncLessons(
   localOrigin,
   parent,
-  { confirm = confirmUpload, onProgress = () => {} } = {},
+  { confirm = confirmUpload, onProgress = () => {}, link = null } = {},
 ) {
+  onProgress(0.05, "Checking the keybr.com account…");
+  await checkAccount(link);
   onProgress(0.1, "Downloading lessons from keybr.com…");
   const online = await downloadOnlineData();
   onProgress(0.4, "Merging with the lessons in the app…");
@@ -264,7 +311,8 @@ async function confirmUpload(parent, count) {
 }
 
 /** One-way: replaces the app settings with the keybr.com settings. */
-async function copySettings(localOrigin) {
+async function copySettings(localOrigin, { link = null } = {}) {
+  await checkAccount(link);
   const res = await onlineFetch("/_/sync/settings");
   if (res.status === 401 || res.status === 403) {
     throw new Error("Not signed in to keybr.com.");
@@ -288,6 +336,7 @@ async function copySettings(localOrigin) {
 }
 
 module.exports = {
+  AccountMismatchError,
   status,
   signIn,
   signOut,

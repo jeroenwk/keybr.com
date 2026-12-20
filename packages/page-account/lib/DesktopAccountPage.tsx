@@ -71,10 +71,13 @@ export function getDesktopBridge(): DesktopBridge | null {
 export function DesktopAccountPage({
   bridge,
   shared = false,
+  reload = () => window.location.reload(),
 }: {
   readonly bridge: DesktopBridge | null;
   /** Opened from another computer on the local network. */
   readonly shared?: boolean;
+  /** Reloads the page; replaceable in tests. */
+  readonly reload?: () => void;
 }): ReactNode {
   return (
     <Article>
@@ -96,7 +99,7 @@ export function DesktopAccountPage({
         </FieldSet>
       )}
       {bridge != null ? (
-        <OnlineAccount bridge={bridge} />
+        <OnlineAccount bridge={bridge} reload={reload} />
       ) : shared ? (
         <FieldSet legend="keybr.com online account">
           <Para>
@@ -113,7 +116,13 @@ export function DesktopAccountPage({
   );
 }
 
-function OnlineAccount({ bridge }: { readonly bridge: DesktopBridge }) {
+function OnlineAccount({
+  bridge,
+  reload,
+}: {
+  readonly bridge: DesktopBridge;
+  readonly reload: () => void;
+}) {
   const [status, setStatus] = useState<OnlineStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -198,12 +207,14 @@ function OnlineAccount({ bridge }: { readonly bridge: DesktopBridge }) {
               onClick={() => {
                 run(async () => {
                   const { copied } = await bridge.copySettings();
-                  setMessage(
-                    copied
-                      ? "Copied your keybr.com settings to the app."
-                      : "Your keybr.com account has no saved settings.",
-                  );
-                  setChanged(copied);
+                  if (copied) {
+                    // Full reload right away: the page still holds the old
+                    // settings, and would save them back over the copy on
+                    // the next settings change.
+                    reload();
+                    return;
+                  }
+                  setMessage("Your keybr.com account has no saved settings.");
                 }).catch(() => {});
               }}
             />{" "}

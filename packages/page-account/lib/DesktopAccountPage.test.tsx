@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { FakeIntlProvider } from "@keybr/intl";
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { equal, isNotNull, isNull } from "rich-assert";
 import {
   describeSync,
@@ -80,9 +80,15 @@ test("opened from another computer, when the app is shared", () => {
 
 test("sign in, sync, copy settings and sign out", async () => {
   const { bridge, calls } = fakeBridge({ state: "signed-out" });
+  let reloads = 0;
   const r = render(
     <FakeIntlProvider>
-      <DesktopAccountPage bridge={bridge} />
+      <DesktopAccountPage
+        bridge={bridge}
+        reload={() => {
+          reloads++;
+        }}
+      />
     </FakeIntlProvider>,
   );
 
@@ -95,8 +101,12 @@ test("sign in, sync, copy settings and sign out", async () => {
   );
   isNotNull(r.queryByText("Show my profile"));
 
+  // The page reloads at once, so that the old settings it holds are never
+  // saved back over the copied ones.
   fireEvent.click(r.getByText("Copy settings from keybr.com"));
-  await r.findByText("Copied your keybr.com settings to the app.");
+  await waitFor(() => {
+    equal(reloads, 1);
+  });
 
   fireEvent.click(r.getByText("Sign out of keybr.com"));
   await r.findByText("Sign in to keybr.com");

@@ -100,6 +100,15 @@ function saveSettings(settings) {
 }
 
 /**
+ * The keybr.com account that this app's lessons belong to: the first one it
+ * synced with. Syncing with another account is refused (see online.cjs).
+ */
+const accountLink = {
+  get: () => loadSettings().linkedAccount ?? null,
+  set: (account) => saveSettings({ ...loadSettings(), linkedAccount: account }),
+};
+
+/**
  * Server mode: other computers on the local network can use this keybr,
  * signed in to this app's account, by opening one of `networkUrls()`.
  */
@@ -406,12 +415,16 @@ function setupIpc() {
     if (syncing) throw new Error("A sync is already running.");
     syncing = true;
     try {
-      return await online.syncLessons(ORIGIN, mainWindow);
+      return await online.syncLessons(ORIGIN, mainWindow, {
+        link: accountLink,
+      });
     } finally {
       syncing = false;
     }
   });
-  handle("keybr:copy-settings", () => online.copySettings(ORIGIN));
+  handle("keybr:copy-settings", () =>
+    online.copySettings(ORIGIN, { link: accountLink }),
+  );
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -451,6 +464,7 @@ async function autoSync(when) {
     const report = await withTimeout(
       online.syncLessons(ORIGIN, mainWindow, {
         confirm: async () => true,
+        link: accountLink,
         onProgress: (fraction, text) => progress.update(fraction, text),
       }),
       120000,
@@ -459,6 +473,17 @@ async function autoSync(when) {
     await sleep(500); // Let "Done." be seen.
     return report;
   } catch (err) {
+    if (err instanceof online.AccountMismatchError) {
+      progress?.close();
+      progress = null;
+      await dialog.showMessageBox(mainWindow, {
+        type: "warning",
+        title: "Different keybr.com account",
+        message: "Not synced: this is a different keybr.com account.",
+        detail: err.message,
+      });
+      return null;
+    }
     progress?.error(
       `Sync failed: ${err.message || err}. Your lessons are safe in the ` +
         "app; they will be synced next time.",

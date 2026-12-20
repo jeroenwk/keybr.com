@@ -1,7 +1,7 @@
 {
   "name": "keybr-desktop",
   "productName": "keybr",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "keybr.com typing tutor as an offline, ad-free desktop app",
   "author": "keybr desktop",
