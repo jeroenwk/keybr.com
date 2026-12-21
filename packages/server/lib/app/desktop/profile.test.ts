@@ -55,8 +55,9 @@ test("profile endpoints do not exist outside of the desktop app", async (ctx) =>
     ).status,
     404,
   );
-  equal((await request.DELETE("/_/desktop/profile").send()).status, 404);
-  equal((await request.GET("/_/desktop/avatar").send()).status, 404);
+  // A profile cannot be unlinked from its account.
+  equal((await request.DELETE("/_/desktop/profile").send()).status, 405);
+  equal((await request.GET("/_/desktop/avatar/abc123").send()).status, 404);
 });
 
 test("the local account takes the name and the picture of the keybr.com account", async (ctx) => {
@@ -160,20 +161,41 @@ test("an account without a picture has none", async (ctx) => {
   equal((await avatar(imageUrl!)).status, 404);
 });
 
-test("unlinking the account gives the local account its own profile back", async (ctx) => {
+test("each profile has its own picture", async (ctx) => {
   ctx.after(withDesktopMode(true));
 
-  const { publicUser, link, unlink, avatar } = await setup();
+  const { request, link, avatar } = await setup();
+  const activate = (id: string, name: string) =>
+    request.PUT("/_/desktop/account").send({ id, name });
+  /** The profile as the pages show it. */
+  const profile = async (email: string) => {
+    const user = await User.findByEmail(email);
+    isNotNull(user);
+    const response = await request
+      .GET(`/_/profile/${new PublicId(user.id!).toString()}`)
+      .send();
+    return (await response.body.json()) as NamedUser;
+  };
+
+  await activate("abc123", "alice");
   await link({ id: "abc123", name: "alice", hasPicture: true }, PNG);
-  const { imageUrl } = await publicUser();
+  const alice = await profile("me@keybr.local");
 
-  const response = await unlink();
-  deepEqual(await response.body.json(), { changed: true });
-  like(await publicUser(), { name: "me", imageUrl: null });
-  equal((await avatar(imageUrl!)).status, 404);
+  await activate("zzz999", "bob");
+  await link({ id: "zzz999", name: "bob", hasPicture: true }, JPEG);
+  const bob = await profile("keybr-zzz999@keybr.local");
+  like(bob, { name: "bob" });
 
-  // It was not linked any more.
-  deepEqual(await (await unlink()).body.json(), { changed: false });
+  // Each profile keeps the picture of its own account.
+  match(alice.imageUrl!, /^\/_\/desktop\/avatar\/[a-z0-9]+\?v=[0-9a-f]{16}$/);
+  deepEqual(
+    Buffer.from(await (await avatar(alice.imageUrl!)).body.buffer()),
+    PNG,
+  );
+  deepEqual(
+    Buffer.from(await (await avatar(bob.imageUrl!)).body.buffer()),
+    JPEG,
+  );
 });
 
 test("refuses what is not a profile", async (ctx) => {

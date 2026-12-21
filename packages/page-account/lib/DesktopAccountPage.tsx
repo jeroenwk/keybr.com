@@ -47,7 +47,10 @@ export type SyncReport = {
   readonly settingsPulled: number;
   /** Settings sent to keybr.com. */
   readonly settingsPushed: number;
-  /** The app's profile is now the keybr.com account's; the page reloads to show it. */
+  /**
+   * The app shows another profile than before, or the name or the picture of
+   * the profile changed; the page reloads to show it.
+   */
   readonly profileChanged: boolean;
 };
 
@@ -86,11 +89,14 @@ export function getDesktopBridge(): DesktopBridge | null {
 export function DesktopAccountPage({
   bridge,
   shared = false,
+  profileName = null,
   reload = () => window.location.reload(),
 }: {
   readonly bridge: DesktopBridge | null;
   /** Opened from another computer on the local network. */
   readonly shared?: boolean;
+  /** The name of the profile which the app shows; null if it has none. */
+  readonly profileName?: string | null;
   /** Reloads the page; replaceable in tests. */
   readonly reload?: () => void;
 }): ReactNode {
@@ -114,7 +120,11 @@ export function DesktopAccountPage({
         </FieldSet>
       )}{" "}
       {bridge != null ? (
-        <OnlineAccount bridge={bridge} reload={reload} />
+        <OnlineAccount
+          bridge={bridge}
+          profileName={profileName}
+          reload={reload}
+        />
       ) : shared ? (
         <FieldSet legend="keybr.com online account">
           <Para>
@@ -133,9 +143,11 @@ export function DesktopAccountPage({
 
 function OnlineAccount({
   bridge,
+  profileName,
   reload,
 }: {
   readonly bridge: DesktopBridge;
+  readonly profileName: string | null;
   readonly reload: () => void;
 }) {
   const [status, setStatus] = useState<OnlineStatus | null>(null);
@@ -157,8 +169,8 @@ function OnlineAccount({
     }
   }, []);
 
-  // Once signed in, the header shows the keybr.com account (its name and
-  // picture): the page reloads, as it still has the previous profile.
+  // Once signed in, the page reloads: it shows the profile of the account,
+  // which may be another one than the page has (each account has its own).
   const signIn = async (url?: string): Promise<void> => {
     const status = await bridge.signIn(url);
     if (status.state === "signed-in") {
@@ -188,13 +200,15 @@ function OnlineAccount({
   return (
     <FieldSet legend="keybr.com online account">
       <Para>
-        Sign in with the account you use on keybr.com to sync your lessons and
-        settings between this app and your online profile, in both directions.
-        This needs an internet connection; the app itself works offline. While
-        signed in, the app shows the name and picture of your keybr.com account,
-        and it syncs automatically when it starts and before it closes. Settings
-        you change in the app are sent to keybr.com right away; settings changed
-        on keybr.com are taken into the app when it starts, or when you sync.
+        Each keybr.com account has its own profile in this app, with its lessons
+        and its settings, and the app shows the name and the picture of the
+        account. Sign in with the account you use on keybr.com to sync your
+        lessons and settings between this app and your online profile, in both
+        directions. This needs an internet connection; the app itself works
+        offline. The app syncs automatically when it starts and before it
+        closes. Settings you change in the app are sent to keybr.com right away;
+        settings changed on keybr.com are taken into the app when it starts, or
+        when you sync.
       </Para>
       {status == null && <Para>Checking…</Para>}
       {status?.state === "offline" && (
@@ -259,16 +273,30 @@ function OnlineAccount({
               disabled={busy}
               icon={<Icon shape={mdiExitToApp} />}
               label="Sign out of keybr.com"
+              title="Stops the syncing with keybr.com. The app keeps this profile, with its lessons: they are synced when you sign in with the account again."
               onClick={() => {
                 run(async () => {
-                  await bridge.signOut();
-                  // The header shows the app's own profile again.
-                  reload();
+                  // The app keeps this profile: only the syncing stops.
+                  setStatus(await bridge.signOut());
                 }).catch(() => {});
               }}
             />
           </Para>
         </>
+      )}
+      {status?.state === "signed-out" && (
+        <Para>
+          Not signed in to keybr.com. The app keeps showing{" "}
+          {profileName != null ? (
+            <>
+              the profile of <strong>{profileName}</strong>
+            </>
+          ) : (
+            "its profile"
+          )}
+          : lessons you type now are added to it, and they are synced when you
+          sign in with that account again.
+        </Para>
       )}
       {(status?.state === "signed-out" || status?.state === "offline") && (
         <>

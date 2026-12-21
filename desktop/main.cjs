@@ -21,6 +21,7 @@ const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
+const { createAccounts } = require("./accounts.cjs");
 const online = require("./online.cjs");
 const { openProgress } = require("./progress.cjs");
 
@@ -101,24 +102,16 @@ function saveSettings(settings) {
   fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2));
 }
 
-/**
- * The keybr.com account that this app's lessons belong to: the first one it
- * synced with. Syncing with another account is refused (see online.cjs).
- */
-const accountLink = {
-  get: () => loadSettings().linkedAccount ?? null,
-  set: (account) => saveSettings({ ...loadSettings(), linkedAccount: account }),
-};
+// Each keybr.com account has its own profile in the app: its lessons and its
+// settings. The app shows the profile of the account which signed in last, and
+// keeps showing it when that account signs out. This is what the app remembers
+// about the accounts (see accounts.cjs).
+const accounts = createAccounts({ load: loadSettings, save: saveSettings });
 
-/**
- * The settings as the app and keybr.com both had them after the previous
- * settings sync. Comparing with them tells which side changed what (see
- * settingssync.cjs). Absent: there was no settings sync yet.
- */
-const settingsBase = {
-  get: () => loadSettings().syncedSettings ?? null,
-  set: (base) => saveSettings({ ...loadSettings(), syncedSettings: base }),
-};
+// False until the profile of the app itself is made to belong to the account
+// it was synced with first, as an app with one profile for all accounts
+// remembered it (see linkProfiles).
+let profilesLinked = false;
 
 /**
  * Server mode: other computers on the local network can use this keybr,
@@ -520,18 +513,13 @@ function setupIpc() {
   handle("keybr:sign-in", async (url) => {
     const status = await online.signIn(mainWindow, url);
     if (status.state === "signed-in") {
-      // Show the account in the app right away. The link with the keybr.com
-      // account is made by a sync, not by a sign-in: signing in with another
-      // account before the first sync is not a mistake (see accountLink).
-      await showProfile({ get: accountLink.get, set: () => {} });
+      await showSignedInProfile();
     }
     return status;
   });
-  handle("keybr:sign-out", async () => {
-    const status = await online.signOut();
-    await removeProfile();
-    return status;
-  });
+  // The app keeps showing the profile of the account which signed in last:
+  // its lessons, typed meanwhile, are synced when it signs in again.
+  handle("keybr:sign-out", () => online.signOut());
   handle("keybr:sync", async () => {
     if (syncing) throw new Error("A sync is already running.");
     syncing = true;
@@ -541,9 +529,7 @@ function setupIpc() {
       syncing = false;
     }
   });
-  handle("keybr:copy-settings", () =>
-    online.copySettings(ORIGIN, { link: accountLink }),
-  );
+  handle("keybr:copy-settings", () => online.copySettings(ORIGIN));
   on("keybr:settings-changed", settingsChanged);
 }
 
@@ -583,11 +569,10 @@ async function pushSettings() {
   const push = (settingsPush ?? Promise.resolve()).then(async () => {
     try {
       const { base } = await online.syncSettings(ORIGIN, {
-        link: accountLink,
-        base: settingsBase.get(),
+        base: accounts.base(accounts.activeId()),
         pull: false,
       });
-      settingsBase.set(base);
+      accounts.synced(accounts.activeId(), base);
     } catch {
       // Offline or not signed in to keybr.com: the next full sync sends them.
     }
@@ -605,24 +590,23 @@ async function pushSettings() {
  * together with a page reload: the page holds its own copy of the settings.
  */
 async function syncWithKeybr(when, { confirm, onProgress = () => {} } = {}) {
+  requireLinkedProfiles();
   if (settingsPush != null) {
     await settingsPush; // Let a sync of the settings finish first.
   }
   onProgress(0.02, "Checking the keybr.com account…");
-  const account = await online.checkAccount(accountLink);
-  onProgress(0.04, "Syncing your keybr.com profile…");
-  const profileChanged = await showProfile(accountLink, account);
+  const account = await online.checkAccount();
+  onProgress(0.04, "Opening the profile of the keybr.com account…");
+  const profile = await useProfile(account);
   onProgress(0.06, "Syncing settings with keybr.com…");
   const settings = await online.syncSettings(ORIGIN, {
-    link: accountLink,
     account,
-    base: settingsBase.get(),
+    base: accounts.base(account.id),
     pull: when !== "close",
   });
-  settingsBase.set(settings.base);
+  accounts.synced(account.id, settings.base);
   const lessons = await online.syncLessons(ORIGIN, mainWindow, {
     confirm,
-    link: accountLink,
     account,
     onProgress: (fraction, text) => onProgress(0.08 + fraction * 0.92, text),
   });
@@ -630,44 +614,91 @@ async function syncWithKeybr(when, { confirm, onProgress = () => {} } = {}) {
     ...lessons,
     settingsPulled: settings.pulled.length,
     settingsPushed: settings.pushed.length,
-    profileChanged,
+    profileChanged: profile.changed,
   };
 }
 
+/** Makes the app show the profile of the account (see online.cjs). */
+async function useProfile(account) {
+  const profile = await online.useProfile(ORIGIN, account);
+  accounts.show(account);
+  return profile;
+}
+
 /**
- * Shows the signed-in keybr.com account as the app's profile: its name and
- * picture, in the header of every page (online.cjs brings the picture to the
- * local server). Returns whether the profile changed, which a page only shows
- * after it is reloaded. A failure is not worth stopping a sync for: the
- * profile is only how the account is shown.
+ * After a sign-in: the app shows the profile of the account which signed in.
+ * When that is another profile than before, it is synced with keybr.com right
+ * away, with a progress window: a profile which is new here is empty until
+ * then. Uploads without asking, as the sync at startup does.
  */
-async function showProfile(link, account = null) {
+async function showSignedInProfile() {
+  // Let a sync which is running (as when the app started just before) finish
+  // first: it may still be syncing the profile of another account.
+  for (let i = 0; syncing && i < 120; i++) {
+    await sleep(500);
+  }
+  if (syncing) throw new Error("A sync is already running.");
+  syncing = true;
+  let progress = null;
   try {
-    return await online.pushProfile(
-      ORIGIN,
-      await online.checkAccount(link, account),
+    requireLinkedProfiles();
+    const account = await online.checkAccount();
+    if (!(await useProfile(account)).switched) return;
+    progress = await openProgress(mainWindow, "Syncing with keybr.com");
+    await withTimeout(
+      syncWithKeybr("sign-in", {
+        confirm: async () => true,
+        onProgress: (fraction, text) => progress.update(fraction, text),
+      }),
+      120000,
+      "The sync",
     );
+    await sleep(500); // Let "Done." be seen.
   } catch (err) {
-    console.error("keybr: could not take the keybr.com profile", err);
-    return false;
+    progress?.error(
+      `Sync failed: ${err.message || err}. Your lessons are safe in the ` +
+        `app; they will be synced next time.`,
+    );
+    await sleep(3000);
+  } finally {
+    progress?.close();
+    syncing = false;
   }
 }
 
-/** The app shows its own profile again. Returns whether it changed. */
-async function removeProfile() {
+/**
+ * Once, after the version which had one profile for all keybr.com accounts:
+ * the profile of the app itself is made to belong to the account it was synced
+ * with first, as that version remembered it (see accounts.cjs). Until the
+ * server has been told, nothing is synced: the profile of the app could be
+ * taken for that of the account which signed in last.
+ */
+async function linkProfiles() {
   try {
-    return await online.clearProfile(ORIGIN);
+    await accounts.repair({
+      setOriginal: (account) => online.setOriginalProfile(ORIGIN, account),
+    });
+    profilesLinked = true;
   } catch (err) {
-    console.error("keybr: could not remove the keybr.com profile", err);
-    return false;
+    console.error("keybr: could not link the profile to its account", err);
+  }
+}
+
+function requireLinkedProfiles() {
+  if (!profilesLinked) {
+    throw new Error(
+      "The profile of this app could not be linked to its keybr.com " +
+        "account. Nothing was synced; restart the app to try again.",
+    );
   }
 }
 
 /**
  * Syncs the profile, the settings and the lessons with keybr.com, with a
  * progress window, if the app is signed in to keybr.com and it can be reached.
- * Does nothing otherwise (offline). Uploads without asking: automatic sync is
- * what the user chose. Returns the sync report, or null if there was no sync.
+ * Does nothing otherwise (offline, or signed out: the app keeps showing the
+ * profile it has). Uploads without asking: automatic sync is what the user
+ * chose. Returns the sync report, or null if there was no sync.
  */
 async function autoSync(when) {
   if (syncing || mainWindow == null || mainWindow.isDestroyed()) return null;
@@ -684,19 +715,8 @@ async function autoSync(when) {
       progress.update(0.05, "Checking the connection to keybr.com…");
     }
     const status = await online.status();
-    if (status.state === "signed-out") {
-      // Not signed in to keybr.com (any more): the app shows its own profile.
-      if (
-        (await removeProfile()) &&
-        when !== "close" &&
-        mainWindow != null &&
-        !mainWindow.isDestroyed()
-      ) {
-        mainWindow.reload();
-      }
-      return null;
-    }
-    if (status.state !== "signed-in") return null; // Offline.
+    // Offline, or signed out of keybr.com: the app keeps the profile it shows.
+    if (status.state !== "signed-in") return null;
     progress ??= await openProgress(mainWindow, title);
     const report = await withTimeout(
       syncWithKeybr(when, {
@@ -709,20 +729,9 @@ async function autoSync(when) {
     await sleep(500); // Let "Done." be seen.
     return report;
   } catch (err) {
-    if (err instanceof online.AccountMismatchError) {
-      progress?.close();
-      progress = null;
-      await dialog.showMessageBox(mainWindow, {
-        type: "warning",
-        title: "Different keybr.com account",
-        message: "Not synced: this is a different keybr.com account.",
-        detail: err.message,
-      });
-      return null;
-    }
     progress?.error(
       `Sync failed: ${err.message || err}. Your lessons are safe in the ` +
-        "app; they will be synced next time.",
+        `app; they will be synced next time.`,
     );
     await sleep(3000);
     return null;
@@ -780,6 +789,7 @@ async function main() {
     await waitForServer();
     serverReady = true;
     buildMenu(); // Sharing can be changed now.
+    await linkProfiles();
     setupAutoSync();
     mainWindow?.loadURL(`${ORIGIN}/`);
   } catch (err) {

@@ -1,13 +1,22 @@
-import { body, controller, http } from "@fastr/controller";
+import { body, controller, http, pathParam } from "@fastr/controller";
 import { Context } from "@fastr/core";
 import { BadRequestError, NotFoundError } from "@fastr/errors";
 import { injectable } from "@fastr/invert";
 import { type RouterState } from "@fastr/middleware-router";
+import { PublicId } from "@keybr/publicid";
 import { z } from "zod";
 import { type AuthState } from "../auth/index.ts";
 import { zod } from "../auth/zod.ts";
+import { DesktopAccounts } from "./accounts.ts";
 import { isDesktop, requireDesktopApp } from "./mode.ts";
 import { DesktopProfile, type ImageType, imageType } from "./profile.ts";
+
+const TAccount = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9]{1,32}$/),
+  name: z.string().min(1).max(64).nullable(),
+});
+type TAccount = z.infer<typeof TAccount>;
+const PAccount = zod(TAccount);
 
 const TProfile = z.object({
   id: z.string().min(1).max(32),
@@ -26,18 +35,55 @@ const contentTypes: Record<ImageType, string> = {
   webp: "image/webp",
 };
 
+/** The profile which a picture is of, from its public id. */
+const pPictureOwner = (ctx: Context<RouterState>, value: string): number => {
+  const publicId = PublicId.parse(value);
+  if (publicId != null && !publicId.example) {
+    return publicId.id;
+  }
+  throw new NotFoundError();
+};
+
 type State = RouterState & AuthState;
 
 /**
- * Desktop app only: the profile of the local account, as the app shows it (its
- * name and picture in the header), is that of the keybr.com account which the
- * app is signed in to. Only the app itself links and unlinks the account; the
- * picture is for everyone who uses this keybr, as it is part of the pages.
+ * Desktop app only: one profile per keybr.com account (see `DesktopAccounts`).
+ * Only the app itself says which account is signed in; a profile is shown with
+ * the name and the picture of its account, and the picture is for everyone who
+ * uses this keybr, as it is part of the pages.
  */
 @injectable()
 @controller()
 export class Controller {
-  constructor(readonly profile: DesktopProfile) {}
+  constructor(
+    readonly accounts: DesktopAccounts,
+    readonly profile: DesktopProfile,
+  ) {}
+
+  /** Shows the profile of the signed-in account. Returns `{ changed }`. */
+  @http.PUT("/_/desktop/account")
+  async putAccount(
+    ctx: Context<State>,
+    @body.json(PAccount, { maxLength: 4096 }) account: TAccount,
+  ) {
+    requireDesktopApp(ctx);
+    ctx.response.body = await this.accounts.activate(account);
+  }
+
+  /**
+   * The profile of the app itself belongs to this account. Said once by an app
+   * which had one profile for all accounts, before it activates an account.
+   */
+  @http.PUT("/_/desktop/account/original")
+  async putOriginalAccount(
+    ctx: Context<State>,
+    @body.json(PAccount, { maxLength: 4096 }) account: TAccount,
+  ) {
+    requireDesktopApp(ctx);
+    const user = await this.accounts.setOriginal(account);
+    await this.profile.takeLegacyPicture(user.id!);
+    ctx.response.status = 204;
+  }
 
   @http.PUT("/_/desktop/profile")
   async putProfile(
@@ -58,19 +104,16 @@ export class Controller {
     );
   }
 
-  @http.DELETE("/_/desktop/profile")
-  async deleteProfile(ctx: Context<State>) {
-    requireDesktopApp(ctx);
-    const { id } = ctx.state.requireUser();
-    ctx.response.body = await this.profile.clear(id!);
-  }
-
-  @http.GET("/_/desktop/avatar")
-  async getAvatar(ctx: Context) {
+  /** The picture of a profile; `id` is its public id. */
+  @http.GET("/_/desktop/avatar/{id:[a-zA-Z0-9]+}")
+  async getAvatar(
+    ctx: Context<RouterState>,
+    @pathParam("id", pPictureOwner) userId: number,
+  ) {
     if (!isDesktop()) {
       throw new NotFoundError();
     }
-    const image = await this.profile.image();
+    const image = await this.profile.image(userId);
     if (image == null) {
       throw new NotFoundError();
     }

@@ -20,8 +20,13 @@ export function AccountPage() {
     return <DesktopAccountPage bridge={null} shared={true} />;
   }
   if (getDesktopBridge() != null) {
-    // Desktop app: a local account, optionally linked to keybr.com.
-    return <DesktopAccountPage bridge={getDesktopBridge()} />;
+    // Desktop app: a local profile for each keybr.com account.
+    return (
+      <DesktopAccountPage
+        bridge={getDesktopBridge()}
+        profileName={publicUser.name}
+      />
+    );
   }
   if (user != null) {
     return <AccountSectionWithActions user={user} publicUser={publicUser} />;

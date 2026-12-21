@@ -272,48 +272,6 @@ const tests = [
     },
   ],
   [
-    "the first synced account is linked, then other accounts are refused",
-    async () => {
-      let linked = null;
-      const link = { get: () => linked, set: (a) => (linked = a) };
-      fake.uploads = [];
-      await online.syncLessons(LOCAL, null, { confirm: yes, link });
-      assert.deepEqual(linked, { id: "abc123", name: "alice" });
-      // The same account again: fine.
-      await online.syncLessons(LOCAL, null, { confirm: yes, link });
-      // Another account: refused before anything is downloaded or uploaded.
-      fake.account = { id: "zzz999", name: "bob" };
-      fake.data = Buffer.alloc(0);
-      await assert.rejects(
-        online.syncLessons(LOCAL, null, { confirm: yes, link }),
-        (err) =>
-          err instanceof online.AccountMismatchError &&
-          /alice/.test(err.message) &&
-          /bob/.test(err.message),
-      );
-      await assert.rejects(
-        online.copySettings(LOCAL, { link }),
-        online.AccountMismatchError,
-      );
-      assert.equal(fake.uploads.length, 0);
-      assert.deepEqual(linked, { id: "abc123", name: "alice" });
-      fake.account = { id: "abc123", name: "alice" };
-      fake.data = SAMPLE;
-    },
-  ],
-  [
-    "signed out with a link: reported as not signed in",
-    async () => {
-      const link = { get: () => ({ id: "abc123" }), set: () => {} };
-      fake.signedIn = false;
-      await assert.rejects(
-        online.syncLessons(LOCAL, null, { confirm: yes, link }),
-        /Not signed in/,
-      );
-      fake.signedIn = true;
-    },
-  ],
-  [
     "multiplayer connects on the same port as the pages",
     async () => {
       // As the multiplayer page does; there is no proxy to another port.
@@ -428,8 +386,12 @@ const tests = [
         name: "alice",
         imageUrl: null,
       });
-      // Without a picture on keybr.com: the name only.
-      assert.equal(await online.pushProfile(LOCAL, account), true);
+      // The first account takes the profile of the app itself: the one with
+      // the lessons from the syncs above. Without a picture: the name only.
+      assert.deepEqual(await online.useProfile(LOCAL, account), {
+        switched: false,
+        changed: true,
+      });
       const named = await publicUser();
       assert.equal(named.name, "alice");
       assert.equal(named.imageUrl, null);
@@ -437,17 +399,26 @@ const tests = [
       fake.account.imageUrl = `${ONLINE}/picture.png`;
       const withPicture = await online.checkAccount();
       assert.equal(withPicture.imageUrl, `${ONLINE}/picture.png`);
-      assert.equal(await online.pushProfile(LOCAL, withPicture), true);
-      const user = await publicUser();
-      assert.equal(user.name, "alice");
-      assert.match(user.imageUrl, /^\/_\/desktop\/avatar\?v=[0-9a-f]{16}$/);
-      const image = await fetch(`${LOCAL}${user.imageUrl}`);
+      assert.deepEqual(await online.useProfile(LOCAL, withPicture), {
+        switched: false,
+        changed: true,
+      });
+      const alice = await publicUser();
+      assert.equal(alice.name, "alice");
+      assert.match(
+        alice.imageUrl,
+        /^\/_\/desktop\/avatar\/[a-z0-9]+\?v=[0-9a-f]{16}$/,
+      );
+      const image = await fetch(`${LOCAL}${alice.imageUrl}`);
       assert.equal(image.status, 200);
       assert.match(image.headers.get("content-type"), /^image\/png/);
       assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG);
       // The same again: nothing changed.
-      assert.equal(await online.pushProfile(LOCAL, withPicture), false);
-      assert.deepEqual(await publicUser(), user);
+      assert.deepEqual(await online.useProfile(LOCAL, withPicture), {
+        switched: false,
+        changed: false,
+      });
+      assert.deepEqual(await publicUser(), alice);
     },
   ],
   [
@@ -460,26 +431,95 @@ const tests = [
         "http://localhost:1/picture.png", // Not from a secure server.
       ]) {
         fake.account.imageUrl = imageUrl;
-        assert.equal(
-          await online.pushProfile(LOCAL, await online.checkAccount()),
-          false,
+        assert.deepEqual(
+          await online.useProfile(LOCAL, await online.checkAccount()),
+          { switched: false, changed: false },
         );
         assert.deepEqual(await publicUser(), before);
       }
     },
   ],
   [
-    "profile: signed out, the app shows its own profile again",
+    "each keybr.com account has its own profile, with its own lessons and settings",
     async () => {
-      assert.equal(await online.clearProfile(LOCAL), true);
-      const user = await publicUser();
-      assert.equal(user.name, "me");
-      assert.equal(user.imageUrl, null);
-      assert.equal(await online.clearProfile(LOCAL), false);
-      // Not signed in: there is no account to show.
-      fake.signedIn = false;
-      await assert.rejects(online.checkAccount(), /Not signed in/);
-      fake.signedIn = true;
+      const alice = await publicUser(); // 1318 lessons, a picture, `base`.
+      fake.account = { id: "zzz999", name: "bob", imageUrl: null };
+      const bob = await online.checkAccount();
+
+      // Another account: a profile of its own.
+      assert.deepEqual(await online.useProfile(LOCAL, bob), {
+        switched: true,
+        changed: true,
+      });
+      const bobs = await publicUser();
+      assert.equal(bobs.name, "bob");
+      assert.notEqual(bobs.id, alice.id);
+      assert.equal(bobs.imageUrl, null);
+      // Nothing of alice's profile is in it, so nothing of hers would go to
+      // his keybr.com account.
+      fake.data = Buffer.alloc(0);
+      const r = await online.syncLessons(LOCAL, null, {
+        confirm: yes,
+        account: bob,
+      });
+      assert.deepEqual(r, {
+        downloaded: 0,
+        toUpload: 0,
+        uploaded: 0,
+        uploadCancelled: false,
+      });
+      // His settings have a base of their own: the first sync takes the
+      // keybr.com settings, and sends nothing.
+      const s = await online.syncSettings(LOCAL, { base: null, account: bob });
+      assert.deepEqual(s.pushed, []);
+      assert.deepEqual(s.base, fake.settings);
+
+      // Back to alice: her profile, as it was.
+      fake.account = { id: "abc123", name: "alice", imageUrl: null };
+      fake.account.imageUrl = `${ONLINE}/picture.png`;
+      // (A switch is a change: a page that is open shows the previous profile
+      // until it is reloaded.)
+      assert.deepEqual(
+        await online.useProfile(LOCAL, await online.checkAccount()),
+        { switched: true, changed: true },
+      );
+      assert.deepEqual(await publicUser(), alice);
+      // Her settings base is still hers: nothing is left to sync.
+      assert.deepEqual(await online.syncSettings(LOCAL, { base }), {
+        pulled: [],
+        pushed: [],
+        conflicts: [],
+        base,
+      });
+      // keybr.com has all her lessons still.
+      fake.data = SAMPLE;
+      const back = await online.syncLessons(LOCAL, null, {
+        confirm: yes,
+        account: await online.checkAccount(),
+      });
+      assert.equal(back.downloaded, 0);
+      assert.equal(back.toUpload, 0);
+    },
+  ],
+  [
+    "an app with one profile for all accounts: the profile is made to belong to the account it was synced with first",
+    async () => {
+      // That version remembered the account, but on the server the profile was
+      // linked to whichever account signed in last.
+      const before = await publicUser();
+      await online.setOriginalProfile(LOCAL, { id: "abc123", name: "alicia" });
+      // The app still shows the same profile, with all its lessons.
+      const after = await publicUser();
+      assert.equal(after.id, before.id);
+      assert.equal(after.name, "alicia");
+      fake.data = Buffer.alloc(0);
+      const r = await online.syncLessons(LOCAL, null, {
+        confirm: no,
+        account: await online.checkAccount(),
+      });
+      assert.equal(r.toUpload, SAMPLE_LESSONS);
+      assert.equal(r.uploaded, 0);
+      fake.data = SAMPLE;
     },
   ],
 ];

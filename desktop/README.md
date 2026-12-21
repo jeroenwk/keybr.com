@@ -10,6 +10,16 @@ The keybr typing tutor packaged as a desktop app for Linux, Windows and macOS.
   - Windows: `%APPDATA%\keybr`
   - macOS: `~/Library/Application Support/keybr`
 
+## keybr.com account
+
+On the Account page, you can sign in with the keybr.com account you use online.
+Each keybr.com account then has its own profile in the app, with its lessons
+and settings, which is synced with keybr.com (when the app starts, before it
+closes, and when you ask for it). Signing in with another account shows that
+account's profile. Signing out of keybr.com only stops the syncing: the app
+keeps the profile it shows, and its lessons are synced when that account signs
+in again.
+
 ## Install
 
 | OS      | File                         | How                                                                 |

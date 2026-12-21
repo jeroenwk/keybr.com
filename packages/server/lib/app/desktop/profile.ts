@@ -3,14 +3,17 @@ import { promises as fs } from "node:fs";
 import { injectable } from "@fastr/invert";
 import { DataDir } from "@keybr/config";
 import { User } from "@keybr/database";
+import { PublicId } from "@keybr/publicid";
+import { keybrProvider } from "./accounts.ts";
 
 export type ImageType = "png" | "jpeg" | "gif" | "webp";
 
-/** The keybr.com account, linked as an identity of the local account. */
-const provider = "keybr.com";
-
-/** The path that serves the picture, with a hash of its content. */
-const imagePath = (hash: string): string => `/_/desktop/avatar?v=${hash}`;
+/**
+ * The path that serves the picture of a profile (`id` is its public id), with
+ * a hash of the content of the picture.
+ */
+const imagePath = (userId: number, hash: string): string =>
+  `/_/desktop/avatar/${new PublicId(userId)}?v=${hash}`;
 
 /** The type of an image, told by its first bytes; null if it is none of these. */
 export function imageType(data: Buffer): ImageType | null {
@@ -33,7 +36,7 @@ export function imageType(data: Buffer): ImageType | null {
   return null;
 }
 
-/** The keybr.com account that the app is signed in to. */
+/** The keybr.com account of a profile, as the app tells it. */
 export type LinkedAccount = {
   readonly id: string;
   /** The name as keybr.com shows it. */
@@ -43,23 +46,24 @@ export type LinkedAccount = {
 };
 
 /**
- * The profile of the local account as the app shows it: its own, or that of
- * the keybr.com account that the app is signed in to (the name and the picture
- * in the header, in the high scores, etc.).
+ * How a profile is shown when it belongs to a keybr.com account: with the name
+ * and the picture of the account (in the header, in the high scores, etc.).
  *
- * The app links and unlinks the account (see desktop/online.cjs). It also
- * brings the picture, and the server serves it with the pages: the app window
- * is kept off the internet, so it cannot load the picture from keybr.com.
+ * The app says which account a profile belongs to (`DesktopAccounts`), and
+ * brings the name and the picture here. The server serves the picture with the
+ * pages: the app window is kept off the internet, so it cannot load the picture
+ * from keybr.com.
  */
 @injectable()
 export class DesktopProfile {
   constructor(readonly dataDir: DataDir) {}
 
   /**
-   * Links the account. `image` is its picture, or null when the app could not
-   * download it: the picture of the account linked before is kept then.
-   * Returns whether the profile changed; a page that is open shows the
-   * previous profile until it is reloaded.
+   * Gives the profile the name and the picture of its account. `image` is the
+   * picture, or null when the app could not download it: the picture the
+   * profile had from the same account is kept then. Returns whether the
+   * profile changed; a page that is open shows the previous profile until it
+   * is reloaded.
    */
   async set(
     userId: number,
@@ -70,19 +74,19 @@ export class DesktopProfile {
     let imageUrl: string | null = null;
     if (account.hasPicture) {
       if (image != null) {
-        imageUrl = imagePath(digest(image));
+        imageUrl = imagePath(userId, digest(image));
         if (imageUrl !== before?.imageUrl) {
-          await fs.mkdir(this.#pictureDir(), { recursive: true });
-          await fs.writeFile(this.#pictureFile(), image);
+          await fs.mkdir(this.#pictureDir(userId), { recursive: true });
+          await fs.writeFile(this.#pictureFile(userId), image);
         }
       } else if (before?.externalId === account.id && before.imageUrl != null) {
         // The app could not download the picture: keep the one from before.
-        imageUrl = (await this.image()) != null ? before.imageUrl : null;
+        imageUrl = (await this.image(userId)) != null ? before.imageUrl : null;
       }
     }
     const { id, name } = account;
     if (imageUrl == null) {
-      await fs.rm(this.#pictureFile(), { force: true });
+      await fs.rm(this.#pictureFile(userId), { force: true });
     }
     if (
       before?.externalId === id &&
@@ -96,36 +100,26 @@ export class DesktopProfile {
       await User.relatedQuery("externalIds")
         .for(userId)
         .insert({
-          provider,
+          provider: keybrProvider,
           ...values,
         });
     } else {
       await User.relatedQuery("externalIds")
         .for(userId)
-        .where({ provider })
+        .where({ provider: keybrProvider })
         .patch(values);
     }
     return { changed: true };
   }
 
-  /** Unlinks the account. Returns whether the profile changed. */
-  async clear(userId: number): Promise<{ readonly changed: boolean }> {
-    const deleted = await User.relatedQuery("externalIds")
-      .for(userId)
-      .where({ provider })
-      .delete();
-    await fs.rm(this.#pictureFile(), { force: true });
-    return { changed: deleted > 0 };
-  }
-
-  /** The picture, or null if there is none. */
-  async image(): Promise<{
+  /** The picture of the profile, or null if it has none. */
+  async image(userId: number): Promise<{
     readonly type: ImageType;
     readonly data: Buffer;
   } | null> {
     let data: Buffer;
     try {
-      data = await fs.readFile(this.#pictureFile());
+      data = await fs.readFile(this.#pictureFile(userId));
     } catch (err: any) {
       if (err.code === "ENOENT") {
         return null;
@@ -136,11 +130,33 @@ export class DesktopProfile {
     return type == null ? null : { type, data };
   }
 
-  #pictureDir(): string {
-    return this.dataDir.dataPath("linked_account");
+  /**
+   * Gives the profile the picture which the profiles shared before there was
+   * one per account, if the profile has no picture of its own.
+   */
+  async takeLegacyPicture(userId: number): Promise<void> {
+    if ((await this.image(userId)) != null) {
+      return;
+    }
+    try {
+      await fs.mkdir(this.#pictureDir(userId), { recursive: true });
+      await fs.rename(this.#legacyPictureFile(), this.#pictureFile(userId));
+    } catch (err: any) {
+      if (err.code !== "ENOENT") {
+        throw err;
+      }
+    }
   }
 
-  #pictureFile(): string {
+  #pictureDir(userId: number): string {
+    return this.dataDir.dataPath("linked_account", String(userId));
+  }
+
+  #pictureFile(userId: number): string {
+    return this.dataDir.dataPath("linked_account", String(userId), "picture");
+  }
+
+  #legacyPictureFile(): string {
     return this.dataDir.dataPath("linked_account", "picture");
   }
 }
@@ -148,7 +164,7 @@ export class DesktopProfile {
 async function findLink(userId: number) {
   return User.relatedQuery("externalIds")
     .for(userId)
-    .where({ provider })
+    .where({ provider: keybrProvider })
     .first();
 }
 

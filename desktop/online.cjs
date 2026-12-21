@@ -111,30 +111,12 @@ async function accountInfo() {
   return null;
 }
 
-class AccountMismatchError extends Error {
-  constructor(linked, current) {
-    super(
-      `This app’s lessons belong to the keybr.com account ` +
-        `“${linked.name ?? linked.id}”, but you are signed in as ` +
-        `“${current.name ?? current.id}”. Nothing was synced. Sign out, ` +
-        `then sign in with “${linked.name ?? linked.id}”.`,
-    );
-    this.name = "AccountMismatchError";
-  }
-}
-
 /**
- * The app has a single local profile, so it must only ever sync with one
- * keybr.com account: the first one it syncs with is remembered (`link`), and
- * syncing with any other account is refused, so that the typing data of two
- * accounts is never mixed.
- *
- * @param link `{ get(): account | null, set(account) }`, or null for no check.
- * @param account The account as `accountInfo()` gives it, when it is known
- *   already: it is not looked up again then.
- * @returns The account, `{ id, name, imageUrl }`.
+ * The account which is signed in to keybr.com: `{ id, name, imageUrl }`, as
+ * `accountInfo()` gives it. `account` is that account, when it is known
+ * already: it is not looked up again then. Throws when nobody is signed in.
  */
-async function checkAccount(link = null, account = null) {
+async function checkAccount(account = null) {
   const current = account ?? (await accountInfo());
   if (current == null) {
     const res = await onlineFetch("/_/sync/settings", { timeout: 8000 });
@@ -144,14 +126,6 @@ async function checkAccount(link = null, account = null) {
     throw new Error(
       "Cannot tell which keybr.com account is signed in. Nothing was synced.",
     );
-  }
-  if (link != null) {
-    const linked = link.get();
-    if (linked == null) {
-      link.set({ id: current.id, name: current.name });
-    } else if (linked.id !== current.id) {
-      throw new AccountMismatchError(linked, current);
-    }
   }
   return current;
 }
@@ -248,19 +222,16 @@ async function downloadOnlineData() {
  * Two-way sync of lessons with keybr.com:
  * online-only lessons are added to the app, then app-only lessons are
  * uploaded to keybr.com after the user confirms. Safe to run repeatedly.
+ * Syncs the profile of the signed-in account, so `useProfile()` has to come
+ * first.
  */
 async function syncLessons(
   localOrigin,
   parent,
-  {
-    confirm = confirmUpload,
-    onProgress = () => {},
-    link = null,
-    account = null,
-  } = {},
+  { confirm = confirmUpload, onProgress = () => {}, account = null } = {},
 ) {
   onProgress(0.05, "Checking the keybr.com account…");
-  await checkAccount(link, account);
+  await checkAccount(account);
   onProgress(0.1, "Downloading lessons from keybr.com…");
   const online = await downloadOnlineData();
   onProgress(0.4, "Merging with the lessons in the app…");
@@ -343,12 +314,15 @@ async function confirmUpload(parent, count) {
  *
  * Returns which settings were taken from keybr.com (`pulled`), sent to keybr.com
  * (`pushed`) and changed on both sides (`conflicts`), and the new `base`.
+ *
+ * Syncs the profile of the signed-in account, so `useProfile()` has to come
+ * first.
  */
 async function syncSettings(
   localOrigin,
-  { link = null, base = null, pull = true, account = null } = {},
+  { base = null, pull = true, account = null } = {},
 ) {
-  await checkAccount(link, account);
+  await checkAccount(account);
   const [local, online] = await Promise.all([
     fetchLocalSettings(localOrigin),
     fetchOnlineSettings(),
@@ -369,8 +343,8 @@ async function syncSettings(
 }
 
 /** One-way: replaces the app settings with the keybr.com settings. */
-async function copySettings(localOrigin, { link = null, account = null } = {}) {
-  await checkAccount(link, account);
+async function copySettings(localOrigin, { account = null } = {}) {
+  await checkAccount(account);
   const json = await fetchOnlineSettings();
   if (Object.keys(json).length === 0) {
     return { copied: false };
@@ -383,10 +357,69 @@ async function copySettings(localOrigin, { link = null, account = null } = {}) {
 let picture = null;
 
 /**
- * Makes the app show the signed-in keybr.com account as its own profile: its
- * name and picture, in the header of every page. The app window is kept off
- * the internet, so the picture (which keybr.com or the sign-in provider hosts)
- * is downloaded here and given to the local server, which serves it with the
+ * Makes the app show the profile of the account, with its lessons and its
+ * settings: each keybr.com account has a profile of its own in the app, made
+ * when the account signs in here for the first time (and filled by a sync).
+ * Then the profile gets the name and the picture of the account.
+ *
+ * Returns whether the app shows another profile than before (`switched`), and
+ * whether the profile changed (`changed`): a page that is open shows the
+ * previous profile until it is reloaded. `account` is as `checkAccount()`
+ * returns it.
+ */
+async function useProfile(localOrigin, account) {
+  const res = await fetch(`${localOrigin}/_/desktop/account`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: account.id,
+      name: account.name?.substring(0, 64) ?? null,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Opening the profile of the keybr.com account in the app failed ` +
+        `(HTTP ${res.status}).`,
+    );
+  }
+  const profile = await res.json();
+  try {
+    profile.changed =
+      (await pushProfile(localOrigin, account)) || profile.changed;
+  } catch (err) {
+    // Not worth stopping for: the profile is only how the account is shown.
+    console.error("keybr: could not take the keybr.com profile", err);
+  }
+  return profile;
+}
+
+/**
+ * Makes the profile of the app itself belong to the account. Said once by an
+ * app which had one profile for all accounts, and remembered which account
+ * that profile was synced with first. `account` is `{ id, name }`.
+ */
+async function setOriginalProfile(localOrigin, account) {
+  const res = await fetch(`${localOrigin}/_/desktop/account/original`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: account.id,
+      name: account.name?.substring(0, 64) ?? null,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Linking the profile of the app to its keybr.com account failed ` +
+        `(HTTP ${res.status}).`,
+    );
+  }
+}
+
+/**
+ * Gives the profile which the app shows the name and the picture of the
+ * account, in the header of every page. The app window is kept off the
+ * internet, so the picture (which keybr.com or the sign-in provider hosts) is
+ * downloaded here and given to the local server, which serves it with the
  * pages. `account` is as `checkAccount()` returns it.
  *
  * Returns whether the profile changed: a page that is open shows the previous
@@ -407,22 +440,6 @@ async function pushProfile(localOrigin, account) {
   if (!res.ok) {
     throw new Error(
       `Saving the keybr.com profile in the app failed (HTTP ${res.status}).`,
-    );
-  }
-  return (await res.json()).changed;
-}
-
-/**
- * The app shows its own profile again, as when signed out of keybr.com.
- * Returns whether the profile changed.
- */
-async function clearProfile(localOrigin) {
-  const res = await fetch(`${localOrigin}/_/desktop/profile`, {
-    method: "DELETE",
-  });
-  if (!res.ok) {
-    throw new Error(
-      `Removing the keybr.com profile from the app failed (HTTP ${res.status}).`,
     );
   }
   return (await res.json()).changed;
@@ -522,7 +539,6 @@ function asSettings(json) {
 }
 
 module.exports = {
-  AccountMismatchError,
   status,
   signIn,
   signOut,
@@ -530,6 +546,6 @@ module.exports = {
   syncSettings,
   copySettings,
   checkAccount,
-  pushProfile,
-  clearProfile,
+  useProfile,
+  setOriginalProfile,
 };

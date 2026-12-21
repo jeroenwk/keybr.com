@@ -13,7 +13,7 @@
     "dist:linux": "electron-builder --linux --publish never",
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never",
-    "test": "node --test test/settingssync.test.cjs && electron --no-sandbox test/sync.test.cjs"
+    "test": "node --test test/settingssync.test.cjs test/accounts.test.cjs && electron --no-sandbox test/sync.test.cjs"
   },
   "devDependencies": {
     "electron": "45.8.2",

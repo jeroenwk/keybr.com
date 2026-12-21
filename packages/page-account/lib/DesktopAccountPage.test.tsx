@@ -126,17 +126,34 @@ test("sign in, sync, copy settings and sign out", async () => {
   reloadPage();
 
   fireEvent.click(await r.findByText("Sign out of keybr.com"));
-  // Reloaded again: the header shows the app's own profile.
-  await waitFor(() => {
-    equal(reloads, 3);
-  });
-  reloadPage();
+  // The app keeps this profile: the page is not reloaded.
   await r.findByText("Sign in to keybr.com");
+  await r.findByText("Not signed in to keybr.com.", { exact: false });
+  equal(reloads, 2);
 
-  // Each reload asks for the status again.
+  // Only a reload asks for the status again.
+  equal(calls.join(","), "status,signIn,status,sync,settings,status,signOut");
+
+  r.unmount();
+});
+
+test("signed out: the app keeps showing the profile of the account", async () => {
+  const { bridge } = fakeBridge({ state: "signed-out" });
+  const r = render(
+    <FakeIntlProvider>
+      <DesktopAccountPage bridge={bridge} profileName="alice" />
+    </FakeIntlProvider>,
+  );
+
   equal(
-    calls.join(","),
-    "status,signIn,status,sync,settings,status,signOut,status",
+    (await r.findByText("Not signed in to keybr.com.", { exact: false }))
+      .textContent,
+    "Not signed in to keybr.com. The app keeps showing the profile of alice: " +
+      "lessons you type now are added to it, and they are synced when you " +
+      "sign in with that account again.",
+  );
+  isNotNull(
+    r.getByText("Each keybr.com account has its own profile", { exact: false }),
   );
 
   r.unmount();

@@ -13,6 +13,7 @@ import { staticFiles } from "@fastr/middleware-static-files";
 import { ManifestModule } from "./assets.ts";
 import { AuthModule, loadUser } from "./auth/index.ts";
 import { cacheControl } from "./cachecontrol.ts";
+import { DesktopAccounts } from "./desktop/accounts.ts";
 import { ErrorHandler } from "./error/index.ts";
 import { MailModule } from "./mail/index.ts";
 import { requireSignIn } from "./online/middleware.ts";
@@ -31,6 +32,7 @@ export class ApplicationModule implements Module {
     load(new SessionModule());
     // Bound here to have one instance for all requests.
     bind(OnlineSync).toSelf();
+    bind(DesktopAccounts).toSelf();
   }
 
   @provides({ id: Application, name: kMain, singleton: true })
@@ -44,7 +46,7 @@ export class ApplicationModule implements Module {
       .use(compress())
       .use(staticFiles(publicDir, { cacheControl }))
       .use(SessionHandler)
-      .use(loadUser())
+      .use(loadUser(container.get(DesktopAccounts)))
       .use(requireSignIn())
       .use(mainRoutes());
   }
@@ -54,7 +56,7 @@ export class ApplicationModule implements Module {
     return new Application(container, { behindProxy: true })
       .use(ErrorHandler)
       .use(SessionHandler)
-      .use(loadUser())
+      .use(loadUser(container.get(DesktopAccounts)))
       .use(requireSignIn())
       .use(gameRoutes());
   }
