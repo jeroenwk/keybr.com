@@ -42,7 +42,7 @@ const fake = {
   signedIn: true,
   uploads: [], // Bodies of POST /_/sync/data.
   failUploads: false,
-  settings: { "keyboard.layout": "fr-fr" },
+  settings: { "keyboard.layout": "fr-fr" }, // Returned by GET, replaced by PUT.
   account: { id: "abc123", name: "alice" }, // Who is signed in.
 };
 
@@ -70,6 +70,9 @@ function startFakeOnline() {
         const data = JSON.stringify({ publicUser: user });
         res.writeHead(200, { "Content-Type": "text/html" });
         res.end(`<script>var __PAGE_DATA__ = ${data};</script>`);
+      } else if (req.url === "/_/sync/settings" && req.method === "PUT") {
+        fake.settings = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        res.writeHead(204).end();
       } else if (req.url === "/_/sync/settings") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(fake.settings));
@@ -126,6 +129,18 @@ async function waitFor(url) {
 
 const yes = async () => true;
 const no = async () => false;
+
+const getLocalSettings = async () =>
+  (await fetch(`${LOCAL}/_/sync/settings`)).json();
+const putLocalSettings = (json) =>
+  fetch(`${LOCAL}/_/sync/settings`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(json),
+  });
+
+// What the app remembers between settings syncs.
+let base = null;
 
 const tests = [
   [
@@ -289,6 +304,97 @@ const tests = [
         setTimeout(() => reject(new Error("Connection timed out")), 5000);
       });
       socket.close();
+    },
+  ],
+  [
+    "settings: the first sync takes the keybr.com settings and sends the app's",
+    async () => {
+      fake.settings = {
+        "keyboard.layout": "fr-fr",
+        "lesson.targetSpeed": 200,
+      };
+      await putLocalSettings({
+        "keyboard.layout": "en-us",
+        "lesson.type": "guided",
+      });
+      const r = await online.syncSettings(LOCAL, { base: null });
+      assert.deepEqual(r.pulled, ["keyboard.layout", "lesson.targetSpeed"]);
+      assert.deepEqual(r.pushed, ["lesson.type"]);
+      assert.deepEqual(r.conflicts, ["keyboard.layout"]);
+      // Both sides have the same settings now.
+      const both = {
+        "keyboard.layout": "fr-fr",
+        "lesson.targetSpeed": 200,
+        "lesson.type": "guided",
+      };
+      assert.deepEqual(await getLocalSettings(), both);
+      assert.deepEqual(fake.settings, both);
+      assert.deepEqual(r.base, both);
+      base = r.base;
+    },
+  ],
+  [
+    "settings: the next sync has nothing to do",
+    async () => {
+      assert.deepEqual(await online.syncSettings(LOCAL, { base }), {
+        pulled: [],
+        pushed: [],
+        conflicts: [],
+        base,
+      });
+    },
+  ],
+  [
+    "settings: a change in the app is sent to keybr.com",
+    async () => {
+      const local = await getLocalSettings();
+      local["lesson.targetSpeed"] = 250;
+      await putLocalSettings(local);
+      const r = await online.syncSettings(LOCAL, { base, pull: false });
+      assert.deepEqual(r.pulled, []);
+      assert.deepEqual(r.pushed, ["lesson.targetSpeed"]);
+      assert.equal(fake.settings["lesson.targetSpeed"], 250);
+      base = r.base;
+    },
+  ],
+  [
+    "settings: a change on keybr.com waits for a sync that takes it into the app",
+    async () => {
+      fake.settings["keyboard.layout"] = "de-de";
+      // As when the app closes: only the app's changes are sent.
+      const r = await online.syncSettings(LOCAL, { base, pull: false });
+      assert.deepEqual(r, { pulled: [], pushed: [], conflicts: [], base });
+      assert.equal((await getLocalSettings())["keyboard.layout"], "fr-fr");
+      // As when the app starts.
+      const started = await online.syncSettings(LOCAL, { base: r.base });
+      assert.deepEqual(started.pulled, ["keyboard.layout"]);
+      assert.equal((await getLocalSettings())["keyboard.layout"], "de-de");
+      base = started.base;
+    },
+  ],
+  [
+    "settings: the same setting changed on both sides: keybr.com wins",
+    async () => {
+      const local = await getLocalSettings();
+      local["lesson.targetSpeed"] = 300;
+      await putLocalSettings(local);
+      fake.settings["lesson.targetSpeed"] = 350;
+      const r = await online.syncSettings(LOCAL, { base });
+      assert.deepEqual(r.conflicts, ["lesson.targetSpeed"]);
+      assert.deepEqual(r.pulled, ["lesson.targetSpeed"]);
+      assert.equal((await getLocalSettings())["lesson.targetSpeed"], 350);
+      base = r.base;
+    },
+  ],
+  [
+    "settings: signed out is reported",
+    async () => {
+      fake.signedIn = false;
+      await assert.rejects(
+        online.syncSettings(LOCAL, { base }),
+        /Not signed in/,
+      );
+      fake.signedIn = true;
     },
   ],
 ];

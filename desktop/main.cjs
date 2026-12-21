@@ -111,6 +111,16 @@ const accountLink = {
 };
 
 /**
+ * The settings as the app and keybr.com both had them after the previous
+ * settings sync. Comparing with them tells which side changed what (see
+ * settingssync.cjs). Absent: there was no settings sync yet.
+ */
+const settingsBase = {
+  get: () => loadSettings().syncedSettings ?? null,
+  set: (base) => saveSettings({ ...loadSettings(), syncedSettings: base }),
+};
+
+/**
  * Server mode: other computers on the local network can use this keybr,
  * signed in to this app's account, by opening one of `networkUrls()`.
  */
@@ -489,12 +499,21 @@ function buildMenu() {
 
 function setupIpc() {
   // Only the local keybr page in the app window may use these.
+  const allowed = (event) =>
+    String(event.senderFrame?.url ?? "").startsWith(`${ORIGIN}/`);
   const handle = (channel, fn) => {
     ipcMain.handle(channel, (event, ...args) => {
-      if (!String(event.senderFrame?.url ?? "").startsWith(`${ORIGIN}/`)) {
+      if (!allowed(event)) {
         throw new Error("Not allowed");
       }
       return fn(...args);
+    });
+  };
+  const on = (channel, fn) => {
+    ipcMain.on(channel, (event, ...args) => {
+      if (allowed(event)) {
+        fn(...args);
+      }
     });
   };
   handle("keybr:online-status", () => online.status());
@@ -504,9 +523,7 @@ function setupIpc() {
     if (syncing) throw new Error("A sync is already running.");
     syncing = true;
     try {
-      return await online.syncLessons(ORIGIN, mainWindow, {
-        link: accountLink,
-      });
+      return await syncWithKeybr("manual", {});
     } finally {
       syncing = false;
     }
@@ -514,6 +531,7 @@ function setupIpc() {
   handle("keybr:copy-settings", () =>
     online.copySettings(ORIGIN, { link: accountLink }),
   );
+  on("keybr:settings-changed", settingsChanged);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -527,10 +545,79 @@ function withTimeout(promise, ms, what) {
   ]);
 }
 
+// Settings changed in the app are sent to keybr.com a moment later, so that a
+// few quick changes go in one request.
+let settingsTimer = null;
+let settingsPush = null;
+
 /**
- * Syncs lessons with keybr.com, with a progress window, if the app is signed
- * in to keybr.com and it can be reached. Does nothing otherwise (offline).
- * Uploads without asking: automatic sync is what the user chose.
+ * A setting changed in the app (the page says so after saving it): send the
+ * settings to keybr.com. Quietly does nothing when offline or not signed in to
+ * keybr.com; the next full sync sends them.
+ */
+function settingsChanged() {
+  clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(pushSettings, 3000);
+}
+
+async function pushSettings() {
+  settingsTimer = null;
+  if (syncing) {
+    // A full sync is running: try again when it is done.
+    settingsTimer = setTimeout(pushSettings, 1000);
+    return;
+  }
+  const push = (settingsPush ?? Promise.resolve()).then(async () => {
+    try {
+      const { base } = await online.syncSettings(ORIGIN, {
+        link: accountLink,
+        base: settingsBase.get(),
+        pull: false,
+      });
+      settingsBase.set(base);
+    } catch {
+      // Offline or not signed in to keybr.com: the next full sync sends them.
+    }
+  });
+  settingsPush = push;
+  await push;
+  if (settingsPush === push) {
+    settingsPush = null;
+  }
+}
+
+/**
+ * Syncs the settings and the lessons with keybr.com. Settings changed on
+ * keybr.com are only applied to the app (`when` is not "close") together with
+ * a page reload: the page holds its own copy of the settings.
+ */
+async function syncWithKeybr(when, { confirm, onProgress = () => {} } = {}) {
+  if (settingsPush != null) {
+    await settingsPush; // Let a sync of the settings finish first.
+  }
+  onProgress(0.02, "Syncing settings with keybr.com…");
+  const settings = await online.syncSettings(ORIGIN, {
+    link: accountLink,
+    base: settingsBase.get(),
+    pull: when !== "close",
+  });
+  settingsBase.set(settings.base);
+  const lessons = await online.syncLessons(ORIGIN, mainWindow, {
+    confirm,
+    link: accountLink,
+    onProgress: (fraction, text) => onProgress(0.05 + fraction * 0.95, text),
+  });
+  return {
+    ...lessons,
+    settingsPulled: settings.pulled.length,
+    settingsPushed: settings.pushed.length,
+  };
+}
+
+/**
+ * Syncs settings and lessons with keybr.com, with a progress window, if the app
+ * is signed in to keybr.com and it can be reached. Does nothing otherwise
+ * (offline). Uploads without asking: automatic sync is what the user chose.
  * Returns the sync report, or null if there was no sync.
  */
 async function autoSync(when) {
@@ -551,9 +638,8 @@ async function autoSync(when) {
     if (status.state !== "signed-in") return null; // Offline or not linked.
     progress ??= await openProgress(mainWindow, title);
     const report = await withTimeout(
-      online.syncLessons(ORIGIN, mainWindow, {
+      syncWithKeybr(when, {
         confirm: async () => true,
-        link: accountLink,
         onProgress: (fraction, text) => progress.update(fraction, text),
       }),
       120000,
@@ -596,10 +682,10 @@ function setupAutoSync() {
       }
       if (
         report != null &&
-        report.downloaded > 0 &&
+        (report.downloaded > 0 || report.settingsPulled > 0) &&
         !mainWindow.isDestroyed()
       ) {
-        mainWindow.reload(); // Show the lessons that came from keybr.com.
+        mainWindow.reload(); // Show the lessons and settings from keybr.com.
       }
     });
   });

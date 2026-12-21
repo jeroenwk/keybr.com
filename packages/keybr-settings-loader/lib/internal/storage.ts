@@ -37,6 +37,8 @@ export function openSettingsStorage(
           .PUT("/_/sync/settings")
           .send(settings.toJSON());
         await response.blob(); // Ignore.
+        // Desktop app: it syncs the settings with keybr.com (desktop/preload.cjs).
+        (globalThis as any).keybrDesktop?.settingsChanged?.();
       }
     })();
   } else {

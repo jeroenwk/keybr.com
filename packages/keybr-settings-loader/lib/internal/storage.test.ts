@@ -83,6 +83,33 @@ test("named user - save to remote settings", async () => {
   equal(recorder.request?.body, JSON.stringify(settings.toJSON()));
 });
 
+test("named user - the desktop app is told about saved settings", async () => {
+  // Arrange.
+
+  const recorder = new Recorder();
+  fakeAdapter.on
+    .PUT("/_/sync/settings")
+    .replyWith("", { status: 204 }, recorder);
+  let told = 0;
+  (globalThis as any).keybrDesktop = {
+    settingsChanged: () => {
+      told++;
+    },
+  };
+
+  try {
+    // Act.
+
+    await openSettingsStorage("abc", null).store(new Settings());
+
+    // Assert.
+
+    equal(told, 1);
+  } finally {
+    delete (globalThis as any).keybrDesktop;
+  }
+});
+
 test("named user - load from remote settings", async () => {
   // Arrange.
 

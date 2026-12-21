@@ -11,4 +11,6 @@ contextBridge.exposeInMainWorld("keybrDesktop", {
   signOut: () => ipcRenderer.invoke("keybr:sign-out"),
   syncLessons: () => ipcRenderer.invoke("keybr:sync"),
   copySettings: () => ipcRenderer.invoke("keybr:copy-settings"),
+  // Says that the page saved the settings; the app then syncs them with keybr.com.
+  settingsChanged: () => ipcRenderer.send("keybr:settings-changed"),
 });

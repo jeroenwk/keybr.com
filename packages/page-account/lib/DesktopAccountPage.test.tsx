@@ -17,6 +17,8 @@ function fakeBridge(
     toUpload: 2,
     uploaded: 2,
     uploadCancelled: false,
+    settingsPulled: 0,
+    settingsPushed: 0,
   },
 ) {
   const calls: string[] = [];
@@ -44,6 +46,7 @@ function fakeBridge(
       calls.push("settings");
       return { copied: true };
     },
+    settingsChanged: () => {},
   };
   return { bridge, calls };
 }
@@ -95,7 +98,7 @@ test("sign in, sync, copy settings and sign out", async () => {
   fireEvent.click(await r.findByText("Sign in to keybr.com"));
   await r.findByText("alice");
 
-  fireEvent.click(r.getByText("Sync lessons with keybr.com"));
+  fireEvent.click(r.getByText("Sync with keybr.com"));
   await r.findByText(
     "Added 3 lessons from keybr.com to the app. Uploaded 2 lessons to keybr.com.",
   );
@@ -159,6 +162,8 @@ test("describe sync results", () => {
       toUpload: 0,
       uploaded: 0,
       uploadCancelled: false,
+      settingsPulled: 0,
+      settingsPushed: 0,
     }),
     "No new lessons on keybr.com. keybr.com already has all lessons from the app.",
   );
@@ -168,10 +173,58 @@ test("describe sync results", () => {
       toUpload: 4,
       uploaded: 0,
       uploadCancelled: true,
+      settingsPulled: 0,
+      settingsPushed: 0,
     }),
     "Added 1 lesson from keybr.com to the app. " +
       "4 lessons from the app were not uploaded; sync again to upload them.",
   );
+  equal(
+    describeSync({
+      downloaded: 0,
+      toUpload: 1,
+      uploaded: 1,
+      uploadCancelled: false,
+      settingsPulled: 2,
+      settingsPushed: 1,
+    }),
+    "No new lessons on keybr.com. Uploaded 1 lesson to keybr.com. " +
+      "Took 2 settings from keybr.com. Sent 1 setting to keybr.com.",
+  );
+});
+
+test("a sync that takes settings from keybr.com reloads the page", async () => {
+  const { bridge } = fakeBridge(
+    { state: "signed-in", name: "alice" },
+    {
+      downloaded: 0,
+      toUpload: 0,
+      uploaded: 0,
+      uploadCancelled: false,
+      settingsPulled: 2,
+      settingsPushed: 1,
+    },
+  );
+  let reloads = 0;
+  const r = render(
+    <FakeIntlProvider>
+      <DesktopAccountPage
+        bridge={bridge}
+        reload={() => {
+          reloads++;
+        }}
+      />
+    </FakeIntlProvider>,
+  );
+
+  // The page holds the old settings, and would save them over the new ones.
+  fireEvent.click(await r.findByText("Sync with keybr.com"));
+  await waitFor(() => {
+    equal(reloads, 1);
+  });
+  isNull(r.queryByText("Show my profile"));
+
+  r.unmount();
 });
 
 test("show sync errors", async () => {
@@ -188,7 +241,7 @@ test("show sync errors", async () => {
     </FakeIntlProvider>,
   );
 
-  fireEvent.click(await r.findByText("Sync lessons with keybr.com"));
+  fireEvent.click(await r.findByText("Sync with keybr.com"));
   await r.findByText(
     "Something went wrong: Upload to keybr.com failed (HTTP 500)",
   );

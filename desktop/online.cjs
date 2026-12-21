@@ -8,6 +8,7 @@
 // stays blocked from the internet. Only these functions talk to keybr.com.
 
 const { BrowserWindow, app, dialog, session, shell } = require("electron");
+const { mergeSettings } = require("./settingssync.cjs");
 
 // Overridable for tests only.
 const ONLINE = process.env.KEYBR_ONLINE_URL || "https://www.keybr.com";
@@ -310,9 +311,58 @@ async function confirmUpload(parent, count) {
   return response === 0;
 }
 
+/**
+ * Two-way sync of the settings with keybr.com. The first time, the app takes
+ * the keybr.com settings. Later, settings changed in the app are sent to
+ * keybr.com, and settings changed on keybr.com are taken into the app.
+ * See settingssync.cjs for how changes on both sides are combined.
+ *
+ * `base` is the settings as both sides had them after the previous sync, or
+ * null at the first sync; the returned `base` is to be kept until the next
+ * sync. With `pull` false, changes made on keybr.com are not applied to the
+ * app: the page holds its own copy of the settings. They are applied by the
+ * next sync with `pull`.
+ *
+ * Returns which settings were taken from keybr.com (`pulled`), sent to keybr.com
+ * (`pushed`) and changed on both sides (`conflicts`), and the new `base`.
+ */
+async function syncSettings(
+  localOrigin,
+  { link = null, base = null, pull = true } = {},
+) {
+  await checkAccount(link);
+  const [local, online] = await Promise.all([
+    fetchLocalSettings(localOrigin),
+    fetchOnlineSettings(),
+  ]);
+  const merged = mergeSettings(local, online, base ?? {}, { pull });
+  if (merged.local != null) {
+    await putLocalSettings(localOrigin, merged.local);
+  }
+  if (merged.online != null) {
+    await putOnlineSettings(merged.online);
+  }
+  return {
+    pulled: merged.pulled,
+    pushed: merged.pushed,
+    conflicts: merged.conflicts,
+    base: merged.base,
+  };
+}
+
 /** One-way: replaces the app settings with the keybr.com settings. */
 async function copySettings(localOrigin, { link = null } = {}) {
   await checkAccount(link);
+  const json = await fetchOnlineSettings();
+  if (Object.keys(json).length === 0) {
+    return { copied: false };
+  }
+  await putLocalSettings(localOrigin, json);
+  return { copied: true };
+}
+
+/** The keybr.com settings; `{}` if the account has none. */
+async function fetchOnlineSettings() {
   const res = await onlineFetch("/_/sync/settings");
   if (res.status === 401 || res.status === 403) {
     throw new Error("Not signed in to keybr.com.");
@@ -320,19 +370,44 @@ async function copySettings(localOrigin, { link = null } = {}) {
   if (!res.ok) {
     throw new Error(`keybr.com answered with HTTP ${res.status}.`);
   }
-  const json = await res.json();
-  if (!json || typeof json !== "object" || Object.keys(json).length === 0) {
-    return { copied: false };
+  return asSettings(await res.json());
+}
+
+/** The settings of the app's local account; `{}` if it has none. */
+async function fetchLocalSettings(localOrigin) {
+  const res = await fetch(`${localOrigin}/_/sync/settings`);
+  if (!res.ok) {
+    throw new Error(`Reading the settings failed (HTTP ${res.status}).`);
   }
-  const local = await fetch(`${localOrigin}/_/sync/settings`, {
+  return asSettings(await res.json());
+}
+
+async function putLocalSettings(localOrigin, json) {
+  const res = await fetch(`${localOrigin}/_/sync/settings`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(json),
   });
-  if (!local.ok) {
-    throw new Error(`Saving settings failed (HTTP ${local.status}).`);
+  if (!res.ok) {
+    throw new Error(`Saving settings failed (HTTP ${res.status}).`);
   }
-  return { copied: true };
+}
+
+async function putOnlineSettings(json) {
+  const res = await onlineFetch("/_/sync/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(json),
+  });
+  if (!res.ok) {
+    throw new Error(`keybr.com answered with HTTP ${res.status}.`);
+  }
+}
+
+function asSettings(json) {
+  return json != null && typeof json === "object" && !Array.isArray(json)
+    ? json
+    : {};
 }
 
 module.exports = {
@@ -341,5 +416,6 @@ module.exports = {
   signIn,
   signOut,
   syncLessons,
+  syncSettings,
   copySettings,
 };

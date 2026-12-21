@@ -25,6 +25,8 @@ export type DesktopBridge = {
   readonly signOut: () => Promise<OnlineStatus>;
   readonly syncLessons: () => Promise<SyncReport>;
   readonly copySettings: () => Promise<{ readonly copied: boolean }>;
+  /** Says that the page saved the settings; the app syncs them with keybr.com. */
+  readonly settingsChanged: () => void;
 };
 
 export type OnlineStatus =
@@ -41,10 +43,15 @@ export type SyncReport = {
   readonly uploaded: number;
   /** The user chose not to upload this time. */
   readonly uploadCancelled: boolean;
+  /** Settings taken into the app from keybr.com; the page reloads to use them. */
+  readonly settingsPulled: number;
+  /** Settings sent to keybr.com. */
+  readonly settingsPushed: number;
 };
 
 export function describeSync(report: SyncReport): string {
   const lessons = (n: number) => `${n} lesson${n === 1 ? "" : "s"}`;
+  const settings = (n: number) => `${n} setting${n === 1 ? "" : "s"}`;
   const parts: string[] = [];
   parts.push(
     report.downloaded > 0
@@ -60,6 +67,12 @@ export function describeSync(report: SyncReport): string {
     );
   } else {
     parts.push(`Uploaded ${lessons(report.uploaded)} to keybr.com.`);
+  }
+  if (report.settingsPulled > 0) {
+    parts.push(`Took ${settings(report.settingsPulled)} from keybr.com.`);
+  }
+  if (report.settingsPushed > 0) {
+    parts.push(`Sent ${settings(report.settingsPushed)} to keybr.com.`);
   }
   return parts.join(" ");
 }
@@ -162,10 +175,13 @@ function OnlineAccount({
   return (
     <FieldSet legend="keybr.com online account">
       <Para>
-        Sign in with the account you use on keybr.com to sync your lessons
-        between this app and your online profile, in both directions. This needs
-        an internet connection; the app itself works offline. While signed in,
-        the app syncs automatically when it starts and before it closes.
+        Sign in with the account you use on keybr.com to sync your lessons and
+        settings between this app and your online profile, in both directions.
+        This needs an internet connection; the app itself works offline. While
+        signed in, the app syncs automatically when it starts and before it
+        closes. Settings you change in the app are sent to keybr.com right away;
+        settings changed on keybr.com are taken into the app when it starts, or
+        when you sync.
       </Para>
       {status == null && <Para>Checking…</Para>}
       {status?.state === "offline" && (
@@ -190,11 +206,18 @@ function OnlineAccount({
             <Button
               disabled={busy}
               icon={<Icon shape={mdiCloudSync} />}
-              label="Sync lessons with keybr.com"
-              title="Adds new keybr.com lessons to the app and uploads the app's new lessons to keybr.com."
+              label="Sync with keybr.com"
+              title="Adds new keybr.com lessons to the app, uploads the app's new lessons to keybr.com, and makes the settings the same on both sides."
               onClick={() => {
                 run(async () => {
-                  setMessage(describeSync(await bridge.syncLessons()));
+                  const report = await bridge.syncLessons();
+                  if (report.settingsPulled > 0) {
+                    // Full reload right away, so that the new settings are used:
+                    // the page still holds the old ones.
+                    reload();
+                    return;
+                  }
+                  setMessage(describeSync(report));
                   setChanged(true);
                 }).catch(() => {});
               }}
@@ -203,7 +226,7 @@ function OnlineAccount({
               disabled={busy}
               icon={<Icon shape={mdiCogSync} />}
               label="Copy settings from keybr.com"
-              title="Replaces the app settings (keyboard layout, lessons, theme) with your keybr.com settings."
+              title="Replaces the app settings (keyboard layout, lessons, theme) with your keybr.com settings. The settings are synced automatically too; use this to take the keybr.com version of all of them."
               onClick={() => {
                 run(async () => {
                   const { copied } = await bridge.copySettings();
