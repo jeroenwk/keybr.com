@@ -237,3 +237,57 @@ function createTestServer(callback: any) {
   });
   return server;
 }
+
+test("replace results with changed ones", async () => {
+  // Arrange.
+
+  const id = new PublicId(1);
+  const factory = new UserDataFactory(new DataDir(tmp));
+  const path = factory.getFile(id).path;
+  const userData = factory.load(id);
+  const faker = new ResultFaker();
+  const results = [faker.nextResult(), faker.nextResult(), faker.nextResult()];
+  // The same lessons, changed.
+  const changed = results.map((result) =>
+    faker.nextResult({
+      layout: result.layout,
+      textType: result.textType,
+      timeStamp: result.timeStamp,
+      length: result.length,
+      time: result.time + 1000,
+      errors: result.errors,
+    }),
+  );
+  await userData.append(results);
+
+  // Act.
+
+  await userData.replace(changed);
+
+  // Assert.
+
+  isTrue(await userData.exists());
+  deepEqual(await readAll(userData), changed);
+  isFalse(await exists(path + "~new"));
+
+  // What is appended afterwards comes after them.
+  const one = faker.nextResult();
+  await userData.append([one]);
+  deepEqual(await readAll(userData), [...changed, one]);
+});
+
+test("replace the results when there are none", async () => {
+  // Arrange.
+
+  const id = new PublicId(1);
+  const factory = new UserDataFactory(new DataDir(tmp));
+  const userData = factory.load(id);
+
+  // Act.
+
+  await userData.replace([new ResultFaker().nextResult()]);
+
+  // Assert.
+
+  deepEqual((await readAll(userData)).length, 1);
+});

@@ -3,13 +3,13 @@ import { Layout, loadKeyboard } from "@keybr/keyboard";
 import { CustomTextLesson, lessonProps, LessonType } from "@keybr/lesson";
 import { FakePhoneticModel } from "@keybr/phonetic-model";
 import {
-  type KeyResets,
   type KeyStats,
   makeKeyStatsMap,
   type Result,
   ResultFaker,
 } from "@keybr/result";
 import { FakeSettingsContext, Settings, useSettings } from "@keybr/settings";
+import { Histogram } from "@keybr/textinput";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { equal, isFalse } from "rich-assert";
 import { type Progress } from "./state/index.ts";
@@ -44,14 +44,8 @@ const allLetters = String(
   ).length,
 );
 
-function Probe({
-  results,
-  keyResets,
-}: {
-  readonly results: readonly Result[];
-  readonly keyResets: KeyResets;
-}) {
-  const [progress] = useProgress(lesson, results, keyResets);
+function Probe({ results }: { readonly results: readonly Result[] }) {
+  const [progress] = useProgress(lesson, results);
   return <span title="letters">{shown(progress)}</span>;
 }
 
@@ -70,7 +64,7 @@ function ChangeSettings() {
 test("the statistics are loaded before a new progress is used", async () => {
   const r = render(
     <FakeSettingsContext initialSettings={makeSettings()}>
-      <Probe results={results} keyResets={{}} />
+      <Probe results={results} />
       <ChangeSettings />
     </FakeSettingsContext>,
   );
@@ -91,23 +85,30 @@ test("the statistics are loaded before a new progress is used", async () => {
   r.unmount();
 });
 
-test("a letter reset makes a new progress, which counts from the reset", async () => {
-  const resets: KeyResets = {
-    [Layout.EN_US.family]: Object.fromEntries(
-      FakePhoneticModel.letters.map(({ codePoint }) => [codePoint, Infinity]),
-    ),
-  };
-  const page = (keyResets: KeyResets) => (
+test("lessons which changed make a new progress", async () => {
+  const changed = results.map((result) =>
+    faker.nextResult({
+      layout: result.layout,
+      textType: result.textType,
+      timeStamp: result.timeStamp,
+      length: result.length,
+      time: result.time,
+      errors: result.errors,
+      histogram: new Histogram([]),
+    }),
+  );
+  const page = (list: readonly Result[]) => (
     <FakeSettingsContext initialSettings={makeSettings()}>
-      <Probe results={results} keyResets={keyResets} />
+      <Probe results={list} />
     </FakeSettingsContext>
   );
-  const r = render(page({}));
+  const r = render(page(results));
   await waitFor(() => {
     equal(r.getByTitle("letters").textContent, allLetters);
   });
 
-  r.rerender(page(resets));
+  // As when the statistics of a letter were removed from them.
+  r.rerender(page(changed));
   equal(r.getByTitle("letters").textContent, "-1");
   await waitFor(() => {
     equal(r.getByTitle("letters").textContent, "0");

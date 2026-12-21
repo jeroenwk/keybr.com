@@ -10,6 +10,7 @@ import Knex from "knex";
 import { isDesktop } from "./app/desktop/mode.ts";
 import { ApplicationModule, kGame, kMain } from "./app/index.ts";
 import { isServerMode } from "./app/online/mode.ts";
+import { KeyResetsDatabase } from "./app/sync/keyresets.ts";
 import { ServerModule } from "./server/module.ts";
 import { Service } from "./server/service.ts";
 
@@ -55,18 +56,33 @@ if (cluster.isPrimary) {
   const container = makeContainer();
   const service = container.get(Service);
   switch (process.argv[2]) {
-    case "http":
+    case "http": {
       process.title = "keybr server worker process";
-      service.start({
-        app: container.get(Application, kMain),
-        upgradeApp: standalone ? container.get(Application, kGame) : undefined,
-        port: Env.getPort("SERVER_PORT", 3000),
-        host: Env.getString("SERVER_HOST", ""),
-      });
-      if (standalone) {
-        container.get(Game).start();
-      }
+      const start = () => {
+        service.start({
+          app: container.get(Application, kMain),
+          upgradeApp: standalone
+            ? container.get(Application, kGame)
+            : undefined,
+          port: Env.getPort("SERVER_PORT", 3000),
+          host: Env.getString("SERVER_HOST", ""),
+        });
+        if (standalone) {
+          container.get(Game).start();
+        }
+      };
+      // Before the lessons are served: those of users who removed the
+      // statistics of letters are brought in line with it. Fast, as there is
+      // nothing to change once it has been done.
+      container
+        .get(KeyResetsDatabase)
+        .applyStored()
+        .then(start, (err) => {
+          Logger.error("Cannot remove the statistics of letters", err);
+          start();
+        });
       break;
+    }
     case "ws":
       process.title = "keybr game server worker process";
       service.start({

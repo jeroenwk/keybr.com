@@ -2,21 +2,11 @@ import { type Filter, makeFilter } from "@keybr/math";
 import { type Letter } from "@keybr/phonetic-model";
 import { type Result } from "./result.ts";
 
-/**
- * When the statistics of letters were reset, by keyboard layout family and by
- * letter (its code point): lessons typed before that time do not count for
- * the letter. It is as if the letter was never learned.
- */
-export type KeyResets = Readonly<
-  Record<string, Readonly<Record<number, number>>>
->;
-
 export function makeKeyStatsMap(
   letters: readonly Letter[],
   results: readonly Result[],
-  resets: KeyResets = {},
 ): KeyStatsMap {
-  const map = new MutableKeyStatsMap(letters, resets);
+  const map = new MutableKeyStatsMap(letters);
   for (const result of results) {
     map.append(result);
   }
@@ -49,13 +39,11 @@ export class MutableKeyStatsMap implements KeyStatsMap<MutableKeyStats> {
   readonly #letters: Letter[];
   readonly #results: Result[];
   readonly #map: Map<Letter, MutableKeyStats>;
-  readonly #resets: KeyResets;
 
-  constructor(letters: readonly Letter[], resets: KeyResets = {}) {
+  constructor(letters: readonly Letter[]) {
     this.#letters = [...letters];
     this.#results = [];
     this.#map = new Map();
-    this.#resets = resets;
     for (const letter of letters) {
       this.#map.set(letter, new MutableKeyStats(letter));
     }
@@ -79,9 +67,8 @@ export class MutableKeyStatsMap implements KeyStatsMap<MutableKeyStats> {
 
   append(result: Result) {
     this.#results.push(result);
-    const since = this.#resets[result.layout.family];
     for (const item of this.#map.values()) {
-      item.append(result, since?.[item.letter.codePoint] ?? null);
+      item.append(result);
     }
   }
 
@@ -141,14 +128,10 @@ export class MutableKeyStats implements KeyStats {
     return this.#bestTimeToType;
   }
 
-  /**
-   * Adds a lesson. A lesson typed before `since` (the time the statistics of
-   * this letter were reset) does not count for the letter.
-   */
-  append(result: Result, since: number | null = null) {
+  append(result: Result) {
     const { timeStamp, histogram } = result;
     const sample = histogram.get(this.#letter.codePoint);
-    if (sample != null && (since == null || timeStamp >= since)) {
+    if (sample != null) {
       const { hitCount, missCount, timeToType } = sample;
       if (timeToType > 0) {
         const filteredTimeToType = this.#filter.add(timeToType);

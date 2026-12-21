@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { type AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { Application } from "@fastr/core";
+import { Layout } from "@keybr/keyboard";
 import { type Result, ResultFaker } from "@keybr/result";
 import {
   fileChunk,
@@ -271,6 +272,44 @@ test("an uploaded lesson is not uploaded again by the next sync", async () => {
   lessons.get("alice")!.length = 0; // Not visible on keybr.com yet.
   await request.POST("/_/online/sync").send();
   equal(uploads, 1);
+});
+
+test("a lesson from keybr.com typed before the statistics of a letter were removed loses the data of the letter", async () => {
+  const request = startApp(context.get(Application, kMain));
+  await signIn(request, "alice");
+  const A = /* "a" */ 0x0061;
+  // Lessons of the three letters: each with 10 hits, no miss, in 200 ms.
+  const lesson = (timeStamp: number) =>
+    new ResultFaker({
+      layout: Layout.EN_US,
+      letters: [
+        { codePoint: A },
+        { codePoint: 0x0062 },
+        { codePoint: 0x0063 },
+      ] as any,
+    }).nextResult({ timeStamp });
+  const typedHere = lesson(now - 120000);
+  const typedThere = lesson(now - 60000);
+  await type(request, typedHere);
+  const removed = await request
+    .POST("/_/sync/key-resets")
+    .send({ family: Layout.EN_US.family, codePoint: A });
+  equal(removed.status, 200);
+
+  lessons.get("alice")!.push(typedThere);
+  const response = await request.POST("/_/online/sync").send();
+  equal(response.status, 200);
+  // Here, neither lesson from before gives the letter any statistics.
+  const data = (result: Result) => {
+    const { hitCount, missCount, timeToType } = result.histogram.get(A)!;
+    return { hitCount, missCount, timeToType };
+  };
+  const downloaded = await request.GET("/_/sync/data").send();
+  const local = [...parseFile(new Uint8Array(await downloaded.body.buffer()))];
+  deepEqual(local.map(data), [
+    { hitCount: 0, missCount: 0, timeToType: 0 },
+    { hitCount: 0, missCount: 0, timeToType: 0 },
+  ]);
 });
 
 test("explain an expired keybr.com session", async () => {

@@ -1,19 +1,15 @@
 import { test } from "node:test";
+import { fakeAdapter, Recorder } from "@fastr/fetch";
 import { FakeIntlProvider } from "@keybr/intl";
 import { lessonProps, LessonType } from "@keybr/lesson";
+import { type PageData, PageDataContext } from "@keybr/pages-shared";
 import { FakePhoneticModel } from "@keybr/phonetic-model";
 import { PhoneticModelLoader } from "@keybr/phonetic-model-loader";
-import {
-  FakeResultContext,
-  type KeyResets,
-  KeyResetsContext,
-  ResultFaker,
-} from "@keybr/result";
+import { FakeResultContext, ResultFaker } from "@keybr/result";
 import { FakeSettingsContext, Settings } from "@keybr/settings";
 import { PortalContainer } from "@keybr/widget";
-import { fireEvent, render } from "@testing-library/react";
-import { type ReactNode, useState } from "react";
-import { equal, includes, isNotNull, isNull } from "rich-assert";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { deepEqual, equal, includes, isNotNull, isNull } from "rich-assert";
 import { PracticeScreen } from "./PracticeScreen.tsx";
 
 const faker = new ResultFaker();
@@ -65,10 +61,14 @@ test("show the chronometer", async () => {
   r.unmount();
 });
 
-test("reset the statistics of a letter from its details", async (ctx) => {
+test("remove the statistics of a letter from its details", async (ctx) => {
   PhoneticModelLoader.loader = FakePhoneticModel.loader;
   ctx.mock.method(window, "confirm", () => true);
-  const calls: [string, number][] = [];
+  // What goes to the server.
+  const recorder = new Recorder();
+  fakeAdapter.on
+    .POST("/_/sync/key-resets")
+    .replyWith("{}", { status: 200 }, recorder);
   // The details of a letter open in a portal, which needs its container.
   const portal = document.createElement("div");
   portal.id = PortalContainer.id;
@@ -76,23 +76,20 @@ test("reset the statistics of a letter from its details", async (ctx) => {
   ctx.after(() => {
     portal.remove();
   });
+  const pageData = { publicUser: { id: "abc123", name: "x" } } as PageData;
   const r = render(
     <FakeIntlProvider>
-      <FakeSettingsContext
-        initialSettings={new Settings()
-          .set(lessonProps.type, LessonType.CUSTOM)
-          .set(lessonProps.customText.content, "abcdefghij")}
-      >
-        <FakeResultContext initialResults={faker.nextResultList(10)}>
-          <FakeKeyResets
-            onReset={(family, codePoint) => {
-              calls.push([family, codePoint]);
-            }}
-          >
+      <PageDataContext.Provider value={pageData}>
+        <FakeSettingsContext
+          initialSettings={new Settings()
+            .set(lessonProps.type, LessonType.CUSTOM)
+            .set(lessonProps.customText.content, "abcdefghij")}
+        >
+          <FakeResultContext initialResults={faker.nextResultList(10)}>
             <PracticeScreen />
-          </FakeKeyResets>
-        </FakeResultContext>
-      </FakeSettingsContext>
+          </FakeResultContext>
+        </FakeSettingsContext>
+      </PageDataContext.Provider>
     </FakeIntlProvider>,
   );
   includes(
@@ -101,17 +98,22 @@ test("reset the statistics of a letter from its details", async (ctx) => {
     "abcdefghij",
   );
 
-  // The letter "a" has statistics: its details offer to reset them.
+  // The letter "a" has statistics: its details offer to remove them.
   const letterA = () => r.container.querySelector('[data-code-point="97"]')!;
   fireEvent.mouseOver(letterA());
   fireEvent.click(await r.findByText("Reset statistics"));
 
-  // Reset for the layout family of the lesson.
-  equal(calls.length, 1);
-  equal(calls[0][0], "qwerty");
-  equal(calls[0][1], 97);
+  // For the layout family of the lesson.
+  await waitFor(() => {
+    equal(recorder.requestCount, 1);
+  });
+  deepEqual(JSON.parse(String(recorder.request?.body)), {
+    family: "qwerty",
+    codePoint: 97,
+  });
 
-  // The lesson is made again, and the letter has no statistics any more.
+  // The page made the same change to its lessons as the server does to its:
+  // the letter has no statistics any more, and the lesson is made again.
   includes(
     (await r.findByTitle("Change lesson settings", { exact: false })) &&
       r.container.textContent!,
@@ -123,31 +125,3 @@ test("reset the statistics of a letter from its details", async (ctx) => {
 
   r.unmount();
 });
-
-/**
- * The resets of the letter statistics, as the result loader provides them:
- * a reset goes to the server (here `onReset`), and the page gets the resets.
- */
-function FakeKeyResets({
-  onReset,
-  children,
-}: {
-  readonly onReset: (family: string, codePoint: number) => void;
-  readonly children: ReactNode;
-}) {
-  const [keyResets, setKeyResets] = useState<KeyResets>({});
-  return (
-    <KeyResetsContext.Provider
-      value={{
-        keyResets,
-        canResetKeyStats: true,
-        resetKeyStats: async (family, codePoint) => {
-          onReset(family, codePoint);
-          setKeyResets({ [family]: { [codePoint]: Infinity } });
-        },
-      }}
-    >
-      {children}
-    </KeyResetsContext.Provider>
-  );
-}

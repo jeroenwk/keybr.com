@@ -4,6 +4,11 @@ import { type Result } from "./result.ts";
 export type ResultContextProps = {
   readonly results: readonly Result[];
   readonly appendResults: (newResults: readonly Result[]) => void;
+  /**
+   * Replaces the lessons with the given ones: the same lessons, changed
+   * elsewhere (as by the reset of the statistics of a letter).
+   */
+  readonly replaceResults: (results: readonly Result[]) => void;
   readonly clearResults: () => void;
 };
 

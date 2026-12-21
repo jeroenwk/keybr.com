@@ -131,6 +131,7 @@ export function FakeResultContext({
         appendResults: (newResults) => {
           setResults([...results, ...newResults]);
         },
+        replaceResults: setResults,
         clearResults: () => {
           setResults([]);
         },

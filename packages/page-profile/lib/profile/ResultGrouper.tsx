@@ -12,7 +12,6 @@ import {
   type KeyStatsMap,
   makeKeyStatsMap,
   ResultGroups,
-  useKeyResets,
   useResults,
 } from "@keybr/result";
 import { useSettings } from "@keybr/settings";
@@ -28,7 +27,6 @@ export function ResultGrouper({
   const { formatMessage } = useIntl();
   const { settings } = useSettings();
   const { results } = useResults();
-  const { keyResets } = useKeyResets();
   const groups = ResultGroups.byLayout(results);
   const resultsLayouts = new Set(groups.keys());
   const configuredLayout = settings.get(keyboardProps.layout);
@@ -115,21 +113,14 @@ export function ResultGrouper({
                   makeKeyStatsMap(
                     Letter.restrict(letters, keyboard.getCodePoints()),
                     group,
-                    keyResets,
                   ),
                 );
               case "digits":
-                return children(
-                  makeKeyStatsMap(Letter.digits, group, keyResets),
-                );
+                return children(makeKeyStatsMap(Letter.digits, group));
               case "punctuators":
-                return children(
-                  makeKeyStatsMap(Letter.punctuators, group, keyResets),
-                );
+                return children(makeKeyStatsMap(Letter.punctuators, group));
               case "specials":
-                return children(
-                  makeKeyStatsMap(Letter.specials, group, keyResets),
-                );
+                return children(makeKeyStatsMap(Letter.specials, group));
               default:
                 throw new Error();
             }

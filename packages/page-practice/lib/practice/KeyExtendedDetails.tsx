@@ -3,7 +3,9 @@ import { catchError } from "@keybr/debug";
 import { keyboardProps } from "@keybr/keyboard";
 import { LearningRate, type LessonKey, Target } from "@keybr/lesson";
 import { Key, KeyDetails } from "@keybr/lesson-ui";
-import { type KeyStats, useKeyResets } from "@keybr/result";
+import { usePageData } from "@keybr/pages-shared";
+import { request } from "@keybr/request";
+import { applyKeyResets, type KeyStats, useResults } from "@keybr/result";
 import { useSettings } from "@keybr/settings";
 import { Box, Button, Icon } from "@keybr/widget";
 import { mdiRestart } from "@mdi/js";
@@ -15,13 +17,17 @@ import { LearningRateDescription } from "./LearningRateDescription.tsx";
 export function KeyExtendedDetails({
   lessonKey,
   keyStats,
+  remove = removeStatistics,
 }: {
   readonly lessonKey: LessonKey;
   readonly keyStats: KeyStats;
+  /** Removes the statistics of a letter; replaceable in tests. */
+  readonly remove?: (family: string, codePoint: number) => Promise<void>;
 }): ReactNode {
   const { settings } = useSettings();
   const { formatMessage } = useIntl();
-  const { canResetKeyStats, resetKeyStats } = useKeyResets();
+  const { publicUser } = usePageData();
+  const { results, replaceResults } = useResults();
   const target = new Target(settings);
   const learningRate = LearningRate.from(keyStats.samples, target);
   return (
@@ -40,7 +46,7 @@ export function KeyExtendedDetails({
         width="50rem"
         height="15rem"
       />
-      {canResetKeyStats && keyStats.samples.length > 0 && (
+      {publicUser.id != null && keyStats.samples.length > 0 && (
         // A click here must not take the focus away from the typing area.
         <div
           className={styles.reset}
@@ -57,22 +63,34 @@ export function KeyExtendedDetails({
             title={formatMessage({
               id: "keyDetails.resetStatistics.description",
               defaultMessage:
-                "Lessons typed before now will no longer count for this " +
-                "letter. It has to be learned again.",
+                "Removes the statistics of this letter from all your lessons. " +
+                "It has to be learned again. keybr.com keeps the old " +
+                "statistics until you clear them there and sync.",
             })}
             onClick={() => {
               const message = formatMessage({
                 id: "keyDetails.resetStatistics.message",
                 defaultMessage:
-                  "Reset the statistics of this letter? Lessons typed before " +
-                  "now will no longer count for it, and it has to be learned " +
-                  "again. This cannot be undone.",
+                  "Remove the statistics of this letter from all your lessons? " +
+                  "It has to be learned again. This cannot be undone.",
               });
               if (window.confirm(message)) {
-                resetKeyStats(
-                  settings.get(keyboardProps.layout).family,
-                  lessonKey.letter.codePoint,
-                ).catch(catchError);
+                const family = settings.get(keyboardProps.layout).family;
+                const { codePoint } = lessonKey.letter;
+                remove(family, codePoint)
+                  .then(() => {
+                    // The server removed the data of the letter from the
+                    // lessons it has. The same change to those of this page,
+                    // so that the next lesson is made without them.
+                    replaceResults(
+                      results.map((result) =>
+                        applyKeyResets(result, {
+                          [family]: { [codePoint]: Infinity },
+                        }),
+                      ),
+                    );
+                  })
+                  .catch(catchError);
               }
             }}
           />
@@ -80,4 +98,15 @@ export function KeyExtendedDetails({
       )}
     </div>
   );
+}
+
+/** Asks the server to remove the statistics of a letter from the lessons. */
+async function removeStatistics(
+  family: string,
+  codePoint: number,
+): Promise<void> {
+  const response = await request
+    .POST("/_/sync/key-resets")
+    .send({ family, codePoint });
+  await response.blob();
 }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type Context } from "@fastr/core";
 import { type PublicId } from "@keybr/publicid";
 import { type Result } from "@keybr/result";
-import { fileChunk, fileHeader, parseFile } from "@keybr/result-io";
+import { fileChunk, fileHeader, formatFile, parseFile } from "@keybr/result-io";
 import { rename, type Stats } from "@sosimple/fsx";
 import { File } from "@sosimple/fsx-file";
 
@@ -75,6 +75,18 @@ export class UserData {
         }
       }
     }
+  }
+
+  /**
+   * Replaces all lessons with the given ones: the same lessons, changed, as
+   * when the data of a letter was removed from them. They are written as a
+   * whole to another file, which then takes the place of this one, so that a
+   * reader gets either all the old lessons or all the new.
+   */
+  async replace(results: readonly Result[]): Promise<void> {
+    const temp = new File(`${this.file.path}~new`);
+    await temp.write(Buffer.from(formatFile(results)));
+    await rename(temp.path, this.file.path);
   }
 
   etag(stats: Stats | null): string {

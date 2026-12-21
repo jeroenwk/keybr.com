@@ -4,6 +4,7 @@ import { PublicId } from "@keybr/publicid";
 import { type Result } from "@keybr/result";
 import { formatMessage } from "@keybr/result-io";
 import { UserDataFactory } from "@keybr/result-userdata";
+import { KeyResetsDatabase } from "../sync/keyresets.ts";
 import { mergeOnlineData, resultKey, uploadBatches } from "../sync/merge.ts";
 import { downloadLessons, uploadLessons } from "./client.ts";
 
@@ -27,7 +28,10 @@ export class OnlineSync {
   readonly #uploaded = new Map<number, Set<string>>();
   readonly #refreshed = new Map<number, number>();
 
-  constructor(readonly userData: UserDataFactory) {}
+  constructor(
+    readonly userData: UserDataFactory,
+    readonly keyResets: KeyResetsDatabase,
+  ) {}
 
   /** Full two-way sync. */
   sync(userId: number, cookie: string): Promise<OnlineSyncReport> {
@@ -36,6 +40,7 @@ export class OnlineSync {
       const { imported, missingOnline } = await mergeOnlineData(
         this.userData.load(new PublicId(userId)),
         await downloadLessons(cookie),
+        await this.keyResets.get(userId),
       );
       const uploaded = await this.#upload(userId, cookie, missingOnline);
       return { downloaded: imported, uploaded };

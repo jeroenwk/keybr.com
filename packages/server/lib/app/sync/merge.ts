@@ -1,4 +1,4 @@
-import { type Result } from "@keybr/result";
+import { applyKeyResets, type KeyResets, type Result } from "@keybr/result";
 import { parseFile } from "@keybr/result-io";
 import { type UserData } from "@keybr/result-userdata";
 
@@ -20,12 +20,18 @@ export function resultKey(result: Result): string {
  * It is idempotent: running it again after an interrupted upload only
  * returns the lessons that are still missing online.
  *
+ * The one exception is the removal of the statistics of a letter: an online
+ * lesson typed before it gets the data of the letter emptied when it arrives
+ * here, as the local lessons have (`resets`, see `KeyResets`).
+ *
  * @param userData The local data.
  * @param data The online data, in the file format, may be empty.
+ * @param resets When the statistics of letters were removed.
  */
 export async function mergeOnlineData(
   userData: UserData,
   data: Uint8Array,
+  resets: KeyResets = {},
 ): Promise<{
   readonly received: number;
   readonly imported: number;
@@ -43,7 +49,7 @@ export async function mergeOnlineData(
     const key = resultKey(result);
     if (result.validate() && !localKeys.has(key)) {
       localKeys.add(key);
-      added.push(result);
+      added.push(applyKeyResets(result, resets));
     }
   }
   added.sort((a, b) => a.timeStamp - b.timeStamp);

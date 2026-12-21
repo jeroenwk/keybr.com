@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import { Application } from "@fastr/core";
 import { User } from "@keybr/database";
+import { Layout } from "@keybr/keyboard";
 import { PublicId } from "@keybr/publicid";
 import { type Result, ResultFaker } from "@keybr/result";
 import { fileChunk, fileHeader, parseMessage } from "@keybr/result-io";
@@ -219,4 +220,60 @@ test("sync rejects garbage", async (ctx) => {
     .send(Buffer.from("garbage"));
 
   equal(response.status, 400);
+});
+
+test("a lesson from keybr.com typed before the statistics of a letter were removed loses the data of the letter", async (ctx) => {
+  ctx.after(withDesktopMode(true));
+  ctx.mock.timers.enable({ apis: ["Date"], now });
+
+  const { request, userData, sync } = await setup();
+  const A = /* "a" */ 0x0061;
+  const B = /* "b" */ 0x0062;
+  // Lessons of the three letters: each with 10 hits, no miss, in 200 ms.
+  const faker = new ResultFaker({
+    layout: Layout.EN_US,
+    letters: [{ codePoint: A }, { codePoint: B }, { codePoint: 0x0063 }] as any,
+  });
+  const lesson = (timeStamp: number) => faker.nextResult({ timeStamp });
+
+  const typedHere = lesson(now.getTime() - 120000);
+  const typedThere = lesson(now.getTime() - 60000);
+  const typedLater = lesson(now.getTime() + 60000);
+  await userData.append([typedHere]);
+  const removed = await request
+    .POST("/_/sync/key-resets")
+    .send({ family: Layout.EN_US.family, codePoint: A });
+  equal(removed.status, 200);
+
+  // Typed on keybr.com before the letter's statistics were removed, and after.
+  const body = await sync([typedThere, typedLater]);
+  equal(body.imported, 2);
+
+  const stored: Result[] = [];
+  for await (const result of userData.read()) {
+    stored.push(result);
+  }
+  const data = ({ hitCount, missCount, timeToType }: any) => ({
+    hitCount,
+    missCount,
+    timeToType,
+  });
+  // Neither lesson from before gives the letter any statistics.
+  deepEqual(
+    stored.map((result) => data(result.histogram.get(A))),
+    [
+      { hitCount: 0, missCount: 0, timeToType: 0 },
+      { hitCount: 0, missCount: 0, timeToType: 0 },
+      { hitCount: 10, missCount: 0, timeToType: 200 },
+    ],
+  );
+  // The other letters are as they were.
+  deepEqual(
+    stored.map((result) => data(result.histogram.get(B))),
+    [
+      { hitCount: 10, missCount: 0, timeToType: 200 },
+      { hitCount: 10, missCount: 0, timeToType: 200 },
+      { hitCount: 10, missCount: 0, timeToType: 200 },
+    ],
+  );
 });

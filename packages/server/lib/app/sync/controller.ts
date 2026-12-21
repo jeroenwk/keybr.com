@@ -94,7 +94,11 @@ export class Controller {
     const userData = this.userData.load(new PublicId(id!));
     let merged;
     try {
-      merged = await mergeOnlineData(userData, new Uint8Array(value));
+      merged = await mergeOnlineData(
+        userData,
+        new Uint8Array(value),
+        await this.keyResets.get(id!),
+      );
     } catch (err: any) {
       throw new BadRequestError(err.message);
     }
@@ -118,22 +122,14 @@ export class Controller {
   async deleteData(ctx: Context<RouterState & AuthState>) {
     const { id } = ctx.state.requireUser();
     await this.userData.load(new PublicId(id!)).delete();
-    // Without lessons, there is nothing to reset.
-    await this.keyResets.clear(id!);
+    // The removed statistics of letters stay removed, also for lessons which
+    // come back from keybr.com later.
     ctx.response.status = 204;
   }
 
-  /** When the statistics of letters were reset, see `KeyResets`. */
-  @http.GET("/_/sync/key-resets")
-  async getKeyResets(ctx: Context<RouterState & AuthState>) {
-    const { id } = ctx.state.requireUser();
-    ctx.response.body = { resets: await this.keyResets.get(id!) };
-    ctx.response.headers.set("Cache-Control", "private, no-cache");
-  }
-
   /**
-   * Resets the statistics of a letter of a keyboard layout family: lessons
-   * typed before now no longer count for it.
+   * Removes the statistics of a letter of a keyboard layout family from the
+   * lessons of the user: see `KeyResetsDatabase.reset()`.
    */
   @http.POST("/_/sync/key-resets")
   async postKeyReset(
@@ -142,9 +138,8 @@ export class Controller {
     { family, codePoint }: TReset,
   ) {
     const { id } = ctx.state.requireUser();
-    ctx.response.body = {
-      resets: await this.keyResets.reset(id!, family, codePoint),
-    };
+    await this.keyResets.reset(id!, family, codePoint);
+    ctx.response.body = {};
   }
 }
 
