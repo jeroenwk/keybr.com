@@ -26,7 +26,8 @@ const { openProgress } = require("./progress.cjs");
 
 // Fixed port, so that the page origin (and therefore locally stored
 // settings and typing history) stays the same between launches.
-const PORT = Number(process.env.KEYBR_PORT) || 47821; // Overridable for tests.
+// Not 47821: ZCode listens on that port.
+const PORT = Number(process.env.KEYBR_PORT) || 47831; // Overridable for tests.
 const ORIGIN = `http://localhost:${PORT}`;
 
 if (process.env.KEYBR_USER_DATA) {
