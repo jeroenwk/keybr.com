@@ -7,8 +7,8 @@ import { LCG } from "@keybr/rand";
 import { makeKeyStatsMap } from "@keybr/result";
 import { FakeSettingsContext, Settings } from "@keybr/settings";
 import { flattenStyledText } from "@keybr/textinput";
-import { act, fireEvent, render } from "@testing-library/react";
-import { includes, isNotNull, isNull } from "rich-assert";
+import { act, render } from "@testing-library/react";
+import { equal, includes, isNotNull, isNull, match } from "rich-assert";
 import { AiStoryGate } from "./AiStoryGate.tsx";
 
 function setup(numWords: number) {
@@ -57,22 +57,14 @@ function show(stories: Stories, numWords: number) {
   return { r, text };
 }
 
-test("wait for a story", async () => {
+test("do not wait for a story", async () => {
   const { calls, r, text } = setup(400);
-  await act(async () => {});
-  includes(text(), "is being written");
+  // A guided lesson.
+  match(text(), /^[a-j ]{50,}$/);
   await act(async () => {
-    calls[0](new Error("No API key"));
+    calls[0]({ text: "Abba." });
   });
-  includes(text(), "No API key");
-  fireEvent.click(r.getByText("Retry"));
-  await act(async () => {});
-  includes(text(), "is being written");
-  await act(async () => {
-    calls[1]({ text: "Abba." });
-  });
-  includes(text(), "abba");
-  isNull(r.queryByText("is being written", { exact: false }));
+  match(text(), /^[a-j ]{50,}$/); // Not replaced while it is being typed.
   r.unmount();
 });
 
@@ -83,15 +75,12 @@ test("try again when shown again after an error", async () => {
   await act(async () => {
     calls[0](new Error("No API key"));
   });
-  includes(first.text(), "No API key");
+  equal(stories.getState().type, "error");
   first.r.unmount(); // Gone to the settings to add the key.
   const second = show(stories, 400);
   await act(async () => {});
-  includes(second.text(), "is being written");
-  await act(async () => {
-    calls[1]({ text: "Abba." });
-  });
-  includes(second.text(), "abba");
+  equal(stories.getState().type, "writing");
+  equal(calls.length, 2);
   second.r.unmount();
 });
 

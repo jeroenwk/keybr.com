@@ -1,0 +1,41 @@
+/* Takes no space, so that the text does not move when it is shown. */
+.root {
+  position: relative;
+  block-size: 0;
+}
+
+.text {
+  display: flex;
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0.4rem;
+  gap: 2rem;
+  justify-content: center;
+}
+
+.freePractice {
+  flex-shrink: 0;
+  color: var(--textinput--miss__color);
+}
+
+/* An error can be long, the whole message is in the title. */
+.story {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error {
+  color: var(--textinput--miss__color);
+}
+
+.retry {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

@@ -13,9 +13,9 @@ import { TextArea } from "@keybr/textinput-ui";
 import { type Focusable, Zoomer } from "@keybr/widget";
 import { createRef, PureComponent, type ReactNode } from "react";
 import { Controls } from "./Controls.tsx";
-import { FreePracticeNotice } from "./FreePracticeNotice.tsx";
 import { Indicators } from "./Indicators.tsx";
 import { DeferredKeyboardPresenter } from "./KeyboardPresenter.tsx";
+import { Notices } from "./Notices.tsx";
 import { PracticeTour } from "./PracticeTour.tsx";
 import * as styles from "./Presenter.module.less";
 import { type LessonState } from "./state/index.ts";
@@ -93,11 +93,12 @@ export class Presenter extends PureComponent<Props, State> {
       handleTourClose,
     } = this;
     const aiLesson = state.lesson instanceof AiLesson ? state.lesson : null;
+    const notices = <Notices freePractice={freePractice} aiLesson={aiLesson} />;
     switch (view) {
       case View.Normal:
         return (
           <NormalLayout
-            freePractice={freePractice}
+            notices={notices}
             state={state}
             focus={tour || focus}
             depressedKeys={depressedKeys}
@@ -135,7 +136,7 @@ export class Presenter extends PureComponent<Props, State> {
       case View.Compact:
         return (
           <CompactLayout
-            freePractice={freePractice}
+            notices={notices}
             state={state}
             focus={tour || focus}
             depressedKeys={depressedKeys}
@@ -171,7 +172,7 @@ export class Presenter extends PureComponent<Props, State> {
       case View.Bare:
         return (
           <BareLayout
-            freePractice={freePractice}
+            notices={notices}
             state={state}
             focus={tour || focus}
             depressedKeys={depressedKeys}
@@ -304,7 +305,7 @@ export class Presenter extends PureComponent<Props, State> {
 }
 
 function NormalLayout({
-  freePractice,
+  notices,
   state,
   focus,
   depressedKeys,
@@ -313,7 +314,7 @@ function NormalLayout({
   textInput,
   tour,
 }: {
-  readonly freePractice: boolean;
+  readonly notices: ReactNode;
   readonly state: LessonState;
   readonly focus: boolean;
   readonly depressedKeys: readonly string[];
@@ -325,7 +326,7 @@ function NormalLayout({
   return (
     <Screen>
       <Indicators state={state} />
-      {freePractice && <FreePracticeNotice />}
+      {notices}
       <div id={names.textInput} className={styles.textInput_normal}>
         {textInput}
       </div>
@@ -347,12 +348,12 @@ function NormalLayout({
 }
 
 function CompactLayout({
-  freePractice,
+  notices,
   state,
   controls,
   textInput,
 }: {
-  readonly freePractice: boolean;
+  readonly notices: ReactNode;
   readonly state: LessonState;
   readonly focus: boolean;
   readonly depressedKeys: readonly string[];
@@ -362,7 +363,7 @@ function CompactLayout({
   return (
     <Screen>
       <Indicators state={state} />
-      {freePractice && <FreePracticeNotice />}
+      {notices}
       <div id={names.textInput} className={styles.textInput_compact}>
         {textInput}
       </div>
@@ -372,12 +373,12 @@ function CompactLayout({
 }
 
 function BareLayout({
-  freePractice,
+  notices,
   state,
   controls,
   textInput,
 }: {
-  readonly freePractice: boolean;
+  readonly notices: ReactNode;
   readonly state: LessonState;
   readonly focus: boolean;
   readonly depressedKeys: readonly string[];
@@ -386,7 +387,7 @@ function BareLayout({
 }) {
   return (
     <Screen>
-      {freePractice && <FreePracticeNotice />}
+      {notices}
       <div id={names.textInput} className={styles.textInput_bare}>
         {textInput}
       </div>

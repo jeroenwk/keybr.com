@@ -21,7 +21,8 @@ const request: StoryRequest = {
   previous: [],
 };
 
-function setup() {
+function setup(builtIn: readonly string[] = []) {
+  const rest = [...builtIn];
   const calls: {
     request: StoryRequest;
     signal: AbortSignal;
@@ -33,6 +34,10 @@ function setup() {
       new Promise((resolve, reject) => {
         calls.push({ request, signal, resolve, reject });
       }),
+    () => {
+      const text = rest.shift();
+      return text != null ? { text } : null;
+    },
   );
   return { calls, stories };
 }
@@ -171,5 +176,52 @@ test("other story settings drop the current story", async () => {
   await tick();
   equal(stories.part(request, 100)?.sentences.length, 1);
   isNull(stories.part({ ...request, age: 8 }, 100));
+  isNull(stories.getCurrent());
+});
+
+test("type built-in stories until the first one is written", async () => {
+  const { calls, stories } = setup(["Une rue.", "Un train.", "Un rat."]);
+  const part = () => stories.part(request, 6)?.sentences.join(" ");
+  // At once, while a story is being written.
+  equal(part(), "Une rue.");
+  equal(part(), "Une rue.");
+  equal(calls.length, 1);
+  deepEqual(calls[0].request.previous, ["Une rue."]);
+  equal(stories.getState().type, "writing");
+  stories.advance();
+  equal(part(), "Un train.");
+  equal(calls.length, 1);
+  calls[0].resolve({ text: "Il est tout seul." });
+  await tick();
+  equal(stories.getState().type, "ready");
+  equal(part(), "Un train."); // Not replaced while it is being typed.
+  stories.advance();
+  equal(part(), "Il est tout seul.");
+  equal(calls.length, 2);
+  // Typed before the next one is written.
+  stories.advance();
+  equal(part(), "Un rat.");
+  equal(stories.getState().type, "writing");
+});
+
+test("show an error while typing a built-in story", async () => {
+  const { calls, stories } = setup(["Une rue.", "Un train."]);
+  stories.part(request, 6);
+  calls[0].reject(new Error("one"));
+  await tick();
+  equal(stories.getState().type, "error");
+  equal(stories.getCurrent()?.text, "Une rue.");
+  // Tries again with the next story.
+  stories.advance();
+  equal(stories.part(request, 6)?.story.text, "Un train.");
+  equal(calls.length, 2);
+  equal(stories.getState().type, "writing");
+});
+
+test("no current story when there is none to type", async () => {
+  const { stories } = setup(["Une rue."]);
+  stories.part(request, 6);
+  stories.advance();
+  isNull(stories.part(request, 6));
   isNull(stories.getCurrent());
 });

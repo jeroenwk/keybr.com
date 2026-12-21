@@ -1,20 +1,14 @@
 import { type AiLesson, lessonProps, LessonType } from "@keybr/lesson";
-import { LoadingProgress } from "@keybr/pages-shared";
 import { type KeyStatsMap } from "@keybr/result";
 import { useSettings } from "@keybr/settings";
 import { Button, Field, FieldList, Icon, Para, useView } from "@keybr/widget";
-import { mdiCog, mdiRepeat, mdiSchool } from "@mdi/js";
-import {
-  type ReactNode,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { mdiCog, mdiSchool } from "@mdi/js";
+import { type ReactNode, useEffect } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { views } from "../views.tsx";
 import * as styles from "./AiStoryGate.module.less";
 
-/** Shows the children when there is a story to type, or tells why not. */
+/** Shows the children if there are enough letters for a story, or tells why not. */
 export function AiStoryGate({
   lesson,
   keyStatsMap,
@@ -28,10 +22,9 @@ export function AiStoryGate({
   const { formatMessage } = useIntl();
   const { settings, updateSettings } = useSettings();
   const { setView } = useView(views);
-  const state = useSyncExternalStore(stories.subscribe, stories.getState);
   useEffect(() => {
     // Back from the settings, where the API key may have been added: try
-    // again instead of showing the error of the last attempt.
+    // again instead of keeping the error of the last attempt.
     if (stories.getState().type === "error") {
       stories.retry();
     }
@@ -86,57 +79,5 @@ export function AiStoryGate({
     );
   }
 
-  switch (state.type) {
-    case "writing":
-      return (
-        <div className={styles.root}>
-          <Para>
-            <FormattedMessage
-              id="practice.aiStory.writing"
-              defaultMessage="Your story is being written…"
-            />{" "}
-            <Elapsed since={state.since} />
-          </Para>
-          <LoadingProgress />
-        </div>
-      );
-    case "error":
-      return (
-        <div className={styles.root}>
-          <Para>{state.error.message}</Para>
-          <FieldList>
-            <Field.Filler />
-            <Field>
-              <Button
-                icon={<Icon shape={mdiRepeat} />}
-                label={formatMessage({
-                  id: "t_Retry",
-                  defaultMessage: "Retry",
-                })}
-                onClick={() => {
-                  stories.retry();
-                }}
-              />
-            </Field>
-            {settingsButton}
-            <Field.Filler />
-          </FieldList>
-        </div>
-      );
-    default:
-      return children;
-  }
-}
-
-function Elapsed({ since }: { readonly since: number }): ReactNode {
-  const [now, setNow] = useState(since);
-  useEffect(() => {
-    const id = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => {
-      clearInterval(id);
-    };
-  }, []);
-  return <>{Math.max(0, Math.round((now - since) / 1000))} s</>;
+  return children;
 }

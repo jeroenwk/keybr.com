@@ -83,9 +83,30 @@ test("make a request", () => {
 
 test("generate from a story", async () => {
   const { lesson, lessonKeys } = setup(new Settings(), [], "Abba.");
-  equal(lesson.generate(lessonKeys, LCG(1)), "...");
+  lesson.generate(lessonKeys, LCG(1));
   await new Promise((resolve) => setTimeout(resolve, 0));
   deepEqual(lesson.generate(lessonKeys, LCG(1)), ["abba"]);
+});
+
+test("generate a guided lesson until there is a story", async () => {
+  const settings = new Settings();
+  const words = makeWords("abcdef");
+  const { lesson, lessonKeys } = setup(settings, words, "Abba.");
+  const model = new FakePhoneticModel();
+  const guided = new GuidedLesson(settings, keyboard, model, words);
+  const text = lesson.generate(lessonKeys, LCG(1));
+  equal(typeof text === "string" && text.length > 50, true);
+  // The same kind of text, with other random numbers.
+  equal(
+    /^[a-f ]+$/.test(String(text)),
+    /^[a-f ]+$/.test(String(guided.generate(lessonKeys, LCG(1)))),
+  );
+  deepEqual(lesson.sentenceEnds, []);
+  deepEqual(lesson.clauseEnds, []);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  lesson.advance();
+  deepEqual(lesson.generate(lessonKeys, LCG(1)), ["abba"]);
+  deepEqual(lesson.sentenceEnds, [4]);
 });
 
 test("process the text", () => {

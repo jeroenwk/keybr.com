@@ -1,5 +1,6 @@
 import { Stories, type StoryWriter } from "@keybr/lesson";
 import { expectType, request } from "@keybr/request";
+import { builtInStories } from "./builtin.ts";
 
 export const writeStory: StoryWriter = async (storyRequest, signal) => {
   const response = await request
@@ -11,4 +12,4 @@ export const writeStory: StoryWriter = async (storyRequest, signal) => {
 };
 
 /** Shared, to keep the next story when going to the settings and back. */
-export const stories = new Stories(writeStory);
+export const stories = new Stories(writeStory, builtInStories);

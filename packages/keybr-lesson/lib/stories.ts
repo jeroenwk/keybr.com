@@ -41,9 +41,16 @@ export type StoryWriter = (
   signal: AbortSignal,
 ) => Promise<Story>;
 
+/**
+ * Returns a story which can be typed at once, while the one that was asked for
+ * is being written, or null if there is none for the letters or the language.
+ */
+export type BuiltInStories = (request: StoryRequest) => Story | null;
+
+/** Whether the story that was asked for is there, or why not. */
 export type StoriesState =
   | { readonly type: "ready" }
-  | { readonly type: "writing"; readonly since: number }
+  | { readonly type: "writing" }
   | { readonly type: "error"; readonly error: Error };
 
 const ready: StoriesState = { type: "ready" };
@@ -60,21 +67,24 @@ type Current = {
 
 /**
  * Writing a story takes a while, but a lesson text is needed immediately.
- * So the next story is written while the current one is being typed.
+ * So the next story is written while the current one is being typed, and there
+ * are built-in stories to type until the first one is written.
  */
 export class Stories {
   readonly #write: StoryWriter;
+  readonly #builtIn: BuiltInStories;
   readonly #listeners = new Set<() => void>();
   readonly #previous: string[] = [];
   #key = "";
   #current: Current | null = null;
   #next: Story | null = null;
   #pending: AbortController | null = null;
-  #waiting: StoryRequest | null = null; // The lesson has no story to show.
+  #waiting: StoryRequest | null = null; // The lesson has no written story to show.
   #state: StoriesState = ready;
 
-  constructor(write: StoryWriter) {
+  constructor(write: StoryWriter, builtIn: BuiltInStories = () => null) {
     this.#write = write;
+    this.#builtIn = builtIn;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -84,7 +94,7 @@ export class Stories {
     };
   };
 
-  /** Whether there is a story to type, or why not. */
+  /** Whether the next story is written, a built-in one can be typed until then. */
   readonly getState = (): StoriesState => this.#state;
 
   /** The story which is being typed, or null if none. */
@@ -94,8 +104,8 @@ export class Stories {
    * Returns the sentences to type in the next lesson: the next part of the
    * current story, or the beginning of the next story. A part ends with a
    * sentence and has about the given number of words, at least one sentence.
-   * Returns null if the next story is not ready, then the state tells when
-   * it is. The same part is returned until it is typed, see `advance()`.
+   * Returns null if there is no story to type yet, then the state tells when
+   * there is. The same part is returned until it is typed, see `advance()`.
    */
   part(
     request: StoryRequest,
@@ -106,6 +116,10 @@ export class Stories {
     if (current == null || current.start >= current.sentences.length) {
       const story = this.take(request);
       if (story == null) {
+        if (current != null) {
+          this.#current = null;
+          this.#notify();
+        }
         return null;
       }
       current = this.#begin(story);
@@ -169,31 +183,36 @@ export class Stories {
   }
 
   /**
-   * Returns the next story, and starts writing the one after that. Returns
-   * null if the next story is not ready, then the state tells when it is.
+   * Returns the next story, and starts writing the one after that. If the next
+   * story is not ready, then returns a built-in one, or null if there is none,
+   * and the state tells when the next story is ready.
    */
   take(request: StoryRequest): Story | null {
     this.#checkKey(request);
     const story = this.#next;
     this.#next = null;
-    if (story != null && isUsable(story.text, request)) {
+    if (story != null && isUsableStory(story.text, request)) {
       this.#remember(story);
       this.#waiting = null;
       this.#start(request);
       this.#setState(ready);
       return story;
     }
+    const builtIn = this.#builtIn(request);
+    if (builtIn != null) {
+      this.#remember(builtIn);
+    }
     this.#waiting = request;
     this.#start(request);
-    this.#setState({ type: "writing", since: Date.now() });
-    return null;
+    this.#setState({ type: "writing" });
+    return builtIn;
   }
 
   /** Tries again after an error. */
   retry(): void {
     if (this.#waiting != null) {
       this.#start(this.#waiting);
-      this.#setState({ type: "writing", since: Date.now() });
+      this.#setState({ type: "writing" });
     }
   }
 
@@ -279,7 +298,8 @@ function keyOf({
   ]);
 }
 
-function isUsable(text: string, request: StoryRequest): boolean {
+/** Whether a story has only the letters that are asked for. */
+export function isUsableStory(text: string, request: StoryRequest): boolean {
   return (
     new LetterSet(request).lockedShare(
       text.normalize().toLocaleLowerCase(request.language),

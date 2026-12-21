@@ -21,16 +21,15 @@ export class AiLesson extends GuidedLesson {
    * How many words of the word list must be possible with the unlocked letters.
    *
    * With fewer words no meaningful sentences are possible. In English this is
-   * reached with the first ten letters "eniarltosu", which have many verbs and
-   * function words (is, are, was not, so, still, until, our, us). With eight
+   * reached with the first nine letters "eniarltos", which have some verbs and
+   * function words (is, sees, tells, not, so, still, it, no one). With eight
    * letters there is not even "is". Other languages need nine to thirteen
    * letters, a few with a large alphabet need more.
    */
-  static readonly minWords = 400;
+  static readonly minWords = 380;
 
   readonly #stories: Stories;
   readonly #words: WordList;
-  #text: StyledText = "...";
   #sentenceEnds: readonly number[] = [];
   #clauseEnds: readonly number[] = [];
 
@@ -229,8 +228,8 @@ export class AiLesson extends GuidedLesson {
   }
 
   /**
-   * Returns the next part of the story. If it is not ready, then returns the
-   * current one, see the state of the stories.
+   * Returns the next part of the story. If there is no story to type yet, then
+   * returns the text of a guided lesson, so that there is no need to wait.
    */
   override generate(lessonKeys: LessonKeys, rng: RNGStream): StyledText {
     const part = this.#stories.part(
@@ -238,9 +237,11 @@ export class AiLesson extends GuidedLesson {
       this.#lessonWords,
     );
     if (part != null) {
-      this.#text = this.#toLessonText(part.sentences, lessonKeys);
+      return this.#toLessonText(part.sentences, lessonKeys);
     }
-    return this.#text;
+    this.#sentenceEnds = [];
+    this.#clauseEnds = [];
+    return super.generate(lessonKeys, rng);
   }
 
   override advance(): void {
