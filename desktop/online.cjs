@@ -86,7 +86,11 @@ async function status() {
   return { state: "signed-in", name: account?.name ?? null };
 }
 
-/** The signed-in keybr.com account, `{ id, name }`, or null if unknown. */
+/**
+ * The signed-in keybr.com account, `{ id, name, imageUrl }` as keybr.com shows
+ * it (with the name and the picture of the sign-in provider, if any), or null
+ * if unknown.
+ */
 async function accountInfo() {
   try {
     const res = await onlineFetch("/account");
@@ -96,7 +100,11 @@ async function accountInfo() {
       const data = JSON.parse(m[1]);
       const user = data?.publicUser ?? data?.user;
       if (user?.id != null) {
-        return { id: String(user.id), name: user.name ?? null };
+        return {
+          id: String(user.id),
+          name: user.name ?? null,
+          imageUrl: user.imageUrl ?? null,
+        };
       }
     }
   } catch {}
@@ -122,10 +130,12 @@ class AccountMismatchError extends Error {
  * accounts is never mixed.
  *
  * @param link `{ get(): account | null, set(account) }`, or null for no check.
+ * @param account The account as `accountInfo()` gives it, when it is known
+ *   already: it is not looked up again then.
+ * @returns The account, `{ id, name, imageUrl }`.
  */
-async function checkAccount(link) {
-  if (link == null) return;
-  const current = await accountInfo();
+async function checkAccount(link = null, account = null) {
+  const current = account ?? (await accountInfo());
   if (current == null) {
     const res = await onlineFetch("/_/sync/settings", { timeout: 8000 });
     if (res.status === 401 || res.status === 403) {
@@ -135,12 +145,15 @@ async function checkAccount(link) {
       "Cannot tell which keybr.com account is signed in. Nothing was synced.",
     );
   }
-  const linked = link.get();
-  if (linked == null) {
-    link.set(current);
-  } else if (linked.id !== current.id) {
-    throw new AccountMismatchError(linked, current);
+  if (link != null) {
+    const linked = link.get();
+    if (linked == null) {
+      link.set({ id: current.id, name: current.name });
+    } else if (linked.id !== current.id) {
+      throw new AccountMismatchError(linked, current);
+    }
   }
+  return current;
 }
 
 function signIn(parent, url) {
@@ -239,10 +252,15 @@ async function downloadOnlineData() {
 async function syncLessons(
   localOrigin,
   parent,
-  { confirm = confirmUpload, onProgress = () => {}, link = null } = {},
+  {
+    confirm = confirmUpload,
+    onProgress = () => {},
+    link = null,
+    account = null,
+  } = {},
 ) {
   onProgress(0.05, "Checking the keybr.com account…");
-  await checkAccount(link);
+  await checkAccount(link, account);
   onProgress(0.1, "Downloading lessons from keybr.com…");
   const online = await downloadOnlineData();
   onProgress(0.4, "Merging with the lessons in the app…");
@@ -328,9 +346,9 @@ async function confirmUpload(parent, count) {
  */
 async function syncSettings(
   localOrigin,
-  { link = null, base = null, pull = true } = {},
+  { link = null, base = null, pull = true, account = null } = {},
 ) {
-  await checkAccount(link);
+  await checkAccount(link, account);
   const [local, online] = await Promise.all([
     fetchLocalSettings(localOrigin),
     fetchOnlineSettings(),
@@ -351,14 +369,107 @@ async function syncSettings(
 }
 
 /** One-way: replaces the app settings with the keybr.com settings. */
-async function copySettings(localOrigin, { link = null } = {}) {
-  await checkAccount(link);
+async function copySettings(localOrigin, { link = null, account = null } = {}) {
+  await checkAccount(link, account);
   const json = await fetchOnlineSettings();
   if (Object.keys(json).length === 0) {
     return { copied: false };
   }
   await putLocalSettings(localOrigin, json);
   return { copied: true };
+}
+
+// The picture as last downloaded, by its address: syncs see the same one.
+let picture = null;
+
+/**
+ * Makes the app show the signed-in keybr.com account as its own profile: its
+ * name and picture, in the header of every page. The app window is kept off
+ * the internet, so the picture (which keybr.com or the sign-in provider hosts)
+ * is downloaded here and given to the local server, which serves it with the
+ * pages. `account` is as `checkAccount()` returns it.
+ *
+ * Returns whether the profile changed: a page that is open shows the previous
+ * profile until it is reloaded.
+ */
+async function pushProfile(localOrigin, account) {
+  const image = await downloadPicture(account.imageUrl);
+  const res = await fetch(`${localOrigin}/_/desktop/profile`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: account.id,
+      name: account.name?.substring(0, 64) ?? null,
+      hasPicture: account.imageUrl != null,
+      image: image?.toString("base64") ?? null,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Saving the keybr.com profile in the app failed (HTTP ${res.status}).`,
+    );
+  }
+  return (await res.json()).changed;
+}
+
+/**
+ * The app shows its own profile again, as when signed out of keybr.com.
+ * Returns whether the profile changed.
+ */
+async function clearProfile(localOrigin) {
+  const res = await fetch(`${localOrigin}/_/desktop/profile`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new Error(
+      `Removing the keybr.com profile from the app failed (HTTP ${res.status}).`,
+    );
+  }
+  return (await res.json()).changed;
+}
+
+/**
+ * Downloads a picture from keybr.com or from the sign-in provider (Google,
+ * Facebook). Null if it cannot be had: the app keeps the picture it has then.
+ */
+async function downloadPicture(url) {
+  if (url == null) return null;
+  if (picture?.url === url) return picture.data;
+  try {
+    if (!isPictureAddress(url)) return null;
+    const res = await getSession().fetch(url, {
+      credentials: "omit", // A public picture: no cookies go with it.
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (
+      !res.ok ||
+      !/^image\/(png|jpe?g|gif|webp)\b/.test(
+        res.headers.get("content-type") ?? "",
+      )
+    ) {
+      return null;
+    }
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length === 0 || data.length > 1048576) return null;
+    picture = { url, data };
+    return data;
+  } catch {
+    return null; // Offline, or the picture is gone.
+  }
+}
+
+/** Only pictures from a secure server: https anywhere, or keybr.com itself. */
+function isPictureAddress(url) {
+  try {
+    const { protocol, origin } = new URL(url);
+    return (
+      protocol === "https:" ||
+      (protocol === "http:" && origin === new URL(ONLINE).origin)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** The keybr.com settings; `{}` if the account has none. */
@@ -418,4 +529,7 @@ module.exports = {
   syncLessons,
   syncSettings,
   copySettings,
+  checkAccount,
+  pushProfile,
+  clearProfile,
 };

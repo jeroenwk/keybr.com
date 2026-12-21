@@ -1,4 +1,5 @@
 import { type Context } from "@fastr/core";
+import { ForbiddenError, NotFoundError } from "@fastr/errors";
 
 /**
  * Whether the server runs inside the keybr desktop app.
@@ -27,4 +28,18 @@ export function isLocalRequest(ctx: Context): boolean {
  */
 export function isSharedVisitor(ctx: Context): boolean {
   return isDesktop() && !isLocalRequest(ctx);
+}
+
+/**
+ * Lets only the desktop app itself use a request: not other computers on the
+ * local network when the app is shared, and nobody outside of the desktop app
+ * (there the path does not exist).
+ */
+export function requireDesktopApp(ctx: Context): void {
+  if (!isDesktop()) {
+    throw new NotFoundError();
+  }
+  if (!isLocalRequest(ctx)) {
+    throw new ForbiddenError();
+  }
 }

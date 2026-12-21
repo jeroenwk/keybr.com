@@ -20,7 +20,7 @@ import { SettingsDatabase } from "@keybr/settings-database";
 import { staticTheme, ThemeContext, ThemePrefs } from "@keybr/themes";
 import { type IntlShape, RawIntlProvider } from "react-intl";
 import { type AuthState } from "../auth/index.ts";
-import { isDesktop, isSharedVisitor } from "../desktop.ts";
+import { isDesktop, isSharedVisitor } from "../desktop/mode.ts";
 import { isServerMode } from "../online/mode.ts";
 import { localePattern, pIntl, preferredLocale } from "./intl.ts";
 

@@ -8,6 +8,7 @@ import { UserDataFactory } from "@keybr/result-userdata";
 import { deepEqual, equal, isNotNull } from "rich-assert";
 import { kMain } from "../module.ts";
 import { TestContext } from "../test/context.ts";
+import { withDesktopMode } from "../test/desktop.ts";
 import { startApp } from "../test/request.ts";
 
 const now = new Date("2001-02-03T04:05:06Z");
@@ -23,22 +24,6 @@ type SyncResponse = {
     readonly batches: { readonly count: number; readonly data: string }[];
   };
 };
-
-function withDesktopMode(enabled: boolean): () => void {
-  const saved = process.env.KEYBR_DESKTOP;
-  if (enabled) {
-    process.env.KEYBR_DESKTOP = "1";
-  } else {
-    delete process.env.KEYBR_DESKTOP;
-  }
-  return () => {
-    if (saved === undefined) {
-      delete process.env.KEYBR_DESKTOP;
-    } else {
-      process.env.KEYBR_DESKTOP = saved;
-    }
-  };
-}
 
 /** The online data, as served by `GET /_/sync/data`. */
 function toFile(results: readonly Result[]): Buffer {

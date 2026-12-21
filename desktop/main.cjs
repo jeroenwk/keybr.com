@@ -517,8 +517,21 @@ function setupIpc() {
     });
   };
   handle("keybr:online-status", () => online.status());
-  handle("keybr:sign-in", (url) => online.signIn(mainWindow, url));
-  handle("keybr:sign-out", () => online.signOut());
+  handle("keybr:sign-in", async (url) => {
+    const status = await online.signIn(mainWindow, url);
+    if (status.state === "signed-in") {
+      // Show the account in the app right away. The link with the keybr.com
+      // account is made by a sync, not by a sign-in: signing in with another
+      // account before the first sync is not a mistake (see accountLink).
+      await showProfile({ get: accountLink.get, set: () => {} });
+    }
+    return status;
+  });
+  handle("keybr:sign-out", async () => {
+    const status = await online.signOut();
+    await removeProfile();
+    return status;
+  });
   handle("keybr:sync", async () => {
     if (syncing) throw new Error("A sync is already running.");
     syncing = true;
@@ -587,17 +600,22 @@ async function pushSettings() {
 }
 
 /**
- * Syncs the settings and the lessons with keybr.com. Settings changed on
- * keybr.com are only applied to the app (`when` is not "close") together with
- * a page reload: the page holds its own copy of the settings.
+ * Syncs the profile, the settings and the lessons with keybr.com. Settings
+ * changed on keybr.com are only applied to the app (`when` is not "close")
+ * together with a page reload: the page holds its own copy of the settings.
  */
 async function syncWithKeybr(when, { confirm, onProgress = () => {} } = {}) {
   if (settingsPush != null) {
     await settingsPush; // Let a sync of the settings finish first.
   }
-  onProgress(0.02, "Syncing settings with keybr.com…");
+  onProgress(0.02, "Checking the keybr.com account…");
+  const account = await online.checkAccount(accountLink);
+  onProgress(0.04, "Syncing your keybr.com profile…");
+  const profileChanged = await showProfile(accountLink, account);
+  onProgress(0.06, "Syncing settings with keybr.com…");
   const settings = await online.syncSettings(ORIGIN, {
     link: accountLink,
+    account,
     base: settingsBase.get(),
     pull: when !== "close",
   });
@@ -605,20 +623,51 @@ async function syncWithKeybr(when, { confirm, onProgress = () => {} } = {}) {
   const lessons = await online.syncLessons(ORIGIN, mainWindow, {
     confirm,
     link: accountLink,
-    onProgress: (fraction, text) => onProgress(0.05 + fraction * 0.95, text),
+    account,
+    onProgress: (fraction, text) => onProgress(0.08 + fraction * 0.92, text),
   });
   return {
     ...lessons,
     settingsPulled: settings.pulled.length,
     settingsPushed: settings.pushed.length,
+    profileChanged,
   };
 }
 
 /**
- * Syncs settings and lessons with keybr.com, with a progress window, if the app
- * is signed in to keybr.com and it can be reached. Does nothing otherwise
- * (offline). Uploads without asking: automatic sync is what the user chose.
- * Returns the sync report, or null if there was no sync.
+ * Shows the signed-in keybr.com account as the app's profile: its name and
+ * picture, in the header of every page (online.cjs brings the picture to the
+ * local server). Returns whether the profile changed, which a page only shows
+ * after it is reloaded. A failure is not worth stopping a sync for: the
+ * profile is only how the account is shown.
+ */
+async function showProfile(link, account = null) {
+  try {
+    return await online.pushProfile(
+      ORIGIN,
+      await online.checkAccount(link, account),
+    );
+  } catch (err) {
+    console.error("keybr: could not take the keybr.com profile", err);
+    return false;
+  }
+}
+
+/** The app shows its own profile again. Returns whether it changed. */
+async function removeProfile() {
+  try {
+    return await online.clearProfile(ORIGIN);
+  } catch (err) {
+    console.error("keybr: could not remove the keybr.com profile", err);
+    return false;
+  }
+}
+
+/**
+ * Syncs the profile, the settings and the lessons with keybr.com, with a
+ * progress window, if the app is signed in to keybr.com and it can be reached.
+ * Does nothing otherwise (offline). Uploads without asking: automatic sync is
+ * what the user chose. Returns the sync report, or null if there was no sync.
  */
 async function autoSync(when) {
   if (syncing || mainWindow == null || mainWindow.isDestroyed()) return null;
@@ -635,7 +684,19 @@ async function autoSync(when) {
       progress.update(0.05, "Checking the connection to keybr.com…");
     }
     const status = await online.status();
-    if (status.state !== "signed-in") return null; // Offline or not linked.
+    if (status.state === "signed-out") {
+      // Not signed in to keybr.com (any more): the app shows its own profile.
+      if (
+        (await removeProfile()) &&
+        when !== "close" &&
+        mainWindow != null &&
+        !mainWindow.isDestroyed()
+      ) {
+        mainWindow.reload();
+      }
+      return null;
+    }
+    if (status.state !== "signed-in") return null; // Offline.
     progress ??= await openProgress(mainWindow, title);
     const report = await withTimeout(
       syncWithKeybr(when, {
@@ -682,10 +743,12 @@ function setupAutoSync() {
       }
       if (
         report != null &&
-        (report.downloaded > 0 || report.settingsPulled > 0) &&
+        (report.downloaded > 0 ||
+          report.settingsPulled > 0 ||
+          report.profileChanged) &&
         !mainWindow.isDestroyed()
       ) {
-        mainWindow.reload(); // Show the lessons and settings from keybr.com.
+        mainWindow.reload(); // Show the lessons, settings and profile from keybr.com.
       }
     });
   });

@@ -17,7 +17,8 @@ const path = require("node:path");
 const LOCAL_PORT = 47841;
 const ONLINE_PORT = 47851;
 const LOCAL = `http://localhost:${LOCAL_PORT}`;
-process.env.KEYBR_ONLINE_URL = `http://localhost:${ONLINE_PORT}`;
+const ONLINE = `http://localhost:${ONLINE_PORT}`;
+process.env.KEYBR_ONLINE_URL = ONLINE;
 
 const online = require("../online.cjs");
 
@@ -35,6 +36,12 @@ const SAMPLE = fs.readFileSync(
 );
 const SAMPLE_LESSONS = 1318;
 
+// The first bytes of a PNG are enough to tell a picture by.
+const PNG = Buffer.concat([
+  Buffer.from("89504e470d0a1a0a", "hex"),
+  Buffer.from("png picture"),
+]);
+
 // --- Fake keybr.com ---------------------------------------------------------
 
 const fake = {
@@ -43,7 +50,8 @@ const fake = {
   uploads: [], // Bodies of POST /_/sync/data.
   failUploads: false,
   settings: { "keyboard.layout": "fr-fr" }, // Returned by GET, replaced by PUT.
-  account: { id: "abc123", name: "alice" }, // Who is signed in.
+  account: { id: "abc123", name: "alice", imageUrl: null }, // Who is signed in.
+  picture: PNG, // What GET /picture.png returns.
 };
 
 function startFakeOnline() {
@@ -76,6 +84,12 @@ function startFakeOnline() {
       } else if (req.url === "/_/sync/settings") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify(fake.settings));
+      } else if (req.url === "/picture.png") {
+        res.writeHead(200, { "Content-Type": "image/png" });
+        res.end(fake.picture);
+      } else if (req.url === "/not-a-picture.png") {
+        res.writeHead(200, { "Content-Type": "text/html" });
+        res.end("<html>a login page</html>");
       } else {
         res.writeHead(404).end();
       }
@@ -141,6 +155,13 @@ const putLocalSettings = (json) =>
 
 // What the app remembers between settings syncs.
 let base = null;
+
+/** The local account as the app's pages show it (in the header). */
+const publicUser = async () => {
+  const html = await (await fetch(`${LOCAL}/account`)).text();
+  const data = /var __PAGE_DATA__ = (\{.*?\});<\/script>/s.exec(html)[1];
+  return JSON.parse(data).publicUser;
+};
 
 const tests = [
   [
@@ -394,6 +415,70 @@ const tests = [
         online.syncSettings(LOCAL, { base }),
         /Not signed in/,
       );
+      fake.signedIn = true;
+    },
+  ],
+  [
+    "profile: the app shows the keybr.com account, with its picture",
+    async () => {
+      // The account, as keybr.com shows it.
+      const account = await online.checkAccount();
+      assert.deepEqual(account, {
+        id: "abc123",
+        name: "alice",
+        imageUrl: null,
+      });
+      // Without a picture on keybr.com: the name only.
+      assert.equal(await online.pushProfile(LOCAL, account), true);
+      const named = await publicUser();
+      assert.equal(named.name, "alice");
+      assert.equal(named.imageUrl, null);
+      // With a picture: the app window gets it from the local server.
+      fake.account.imageUrl = `${ONLINE}/picture.png`;
+      const withPicture = await online.checkAccount();
+      assert.equal(withPicture.imageUrl, `${ONLINE}/picture.png`);
+      assert.equal(await online.pushProfile(LOCAL, withPicture), true);
+      const user = await publicUser();
+      assert.equal(user.name, "alice");
+      assert.match(user.imageUrl, /^\/_\/desktop\/avatar\?v=[0-9a-f]{16}$/);
+      const image = await fetch(`${LOCAL}${user.imageUrl}`);
+      assert.equal(image.status, 200);
+      assert.match(image.headers.get("content-type"), /^image\/png/);
+      assert.deepEqual(Buffer.from(await image.arrayBuffer()), PNG);
+      // The same again: nothing changed.
+      assert.equal(await online.pushProfile(LOCAL, withPicture), false);
+      assert.deepEqual(await publicUser(), user);
+    },
+  ],
+  [
+    "profile: a picture that cannot be downloaded is kept",
+    async () => {
+      const before = await publicUser();
+      for (const imageUrl of [
+        `${ONLINE}/missing.png`, // Gone.
+        `${ONLINE}/not-a-picture.png`, // A login page rather than a picture.
+        "http://localhost:1/picture.png", // Not from a secure server.
+      ]) {
+        fake.account.imageUrl = imageUrl;
+        assert.equal(
+          await online.pushProfile(LOCAL, await online.checkAccount()),
+          false,
+        );
+        assert.deepEqual(await publicUser(), before);
+      }
+    },
+  ],
+  [
+    "profile: signed out, the app shows its own profile again",
+    async () => {
+      assert.equal(await online.clearProfile(LOCAL), true);
+      const user = await publicUser();
+      assert.equal(user.name, "me");
+      assert.equal(user.imageUrl, null);
+      assert.equal(await online.clearProfile(LOCAL), false);
+      // Not signed in: there is no account to show.
+      fake.signedIn = false;
+      await assert.rejects(online.checkAccount(), /Not signed in/);
       fake.signedIn = true;
     },
   ],

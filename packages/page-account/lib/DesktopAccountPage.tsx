@@ -47,6 +47,8 @@ export type SyncReport = {
   readonly settingsPulled: number;
   /** Settings sent to keybr.com. */
   readonly settingsPushed: number;
+  /** The app's profile is now the keybr.com account's; the page reloads to show it. */
+  readonly profileChanged: boolean;
 };
 
 export function describeSync(report: SyncReport): string {
@@ -110,7 +112,7 @@ export function DesktopAccountPage({
             keybr app. Everything works without an internet connection.
           </Para>
         </FieldSet>
-      )}
+      )}{" "}
       {bridge != null ? (
         <OnlineAccount bridge={bridge} reload={reload} />
       ) : shared ? (
@@ -155,6 +157,17 @@ function OnlineAccount({
     }
   }, []);
 
+  // Once signed in, the header shows the keybr.com account (its name and
+  // picture): the page reloads, as it still has the previous profile.
+  const signIn = async (url?: string): Promise<void> => {
+    const status = await bridge.signIn(url);
+    if (status.state === "signed-in") {
+      reload();
+    } else {
+      setStatus(status);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     bridge.onlineStatus().then(
@@ -178,10 +191,10 @@ function OnlineAccount({
         Sign in with the account you use on keybr.com to sync your lessons and
         settings between this app and your online profile, in both directions.
         This needs an internet connection; the app itself works offline. While
-        signed in, the app syncs automatically when it starts and before it
-        closes. Settings you change in the app are sent to keybr.com right away;
-        settings changed on keybr.com are taken into the app when it starts, or
-        when you sync.
+        signed in, the app shows the name and picture of your keybr.com account,
+        and it syncs automatically when it starts and before it closes. Settings
+        you change in the app are sent to keybr.com right away; settings changed
+        on keybr.com are taken into the app when it starts, or when you sync.
       </Para>
       {status == null && <Para>Checking…</Para>}
       {status?.state === "offline" && (
@@ -211,9 +224,10 @@ function OnlineAccount({
               onClick={() => {
                 run(async () => {
                   const report = await bridge.syncLessons();
-                  if (report.settingsPulled > 0) {
-                    // Full reload right away, so that the new settings are used:
-                    // the page still holds the old ones.
+                  if (report.settingsPulled > 0 || report.profileChanged) {
+                    // Full reload right away, so that the new settings are
+                    // used and the header shows the profile: the page still
+                    // has the old ones.
                     reload();
                     return;
                   }
@@ -247,7 +261,9 @@ function OnlineAccount({
               label="Sign out of keybr.com"
               onClick={() => {
                 run(async () => {
-                  setStatus(await bridge.signOut());
+                  await bridge.signOut();
+                  // The header shows the app's own profile again.
+                  reload();
                 }).catch(() => {});
               }}
             />
@@ -262,9 +278,7 @@ function OnlineAccount({
               icon={<Icon shape={mdiAccountCircle} />}
               label="Sign in to keybr.com"
               onClick={() => {
-                run(async () => {
-                  setStatus(await bridge.signIn());
-                }).catch(() => {});
+                run(() => signIn());
               }}
             />
           </Para>
@@ -288,7 +302,7 @@ function OnlineAccount({
               label="Use login link"
               onClick={() => {
                 run(async () => {
-                  setStatus(await bridge.signIn(link.trim()));
+                  await signIn(link.trim());
                   setLink("");
                 }).catch(() => {});
               }}

@@ -4,6 +4,7 @@ import { Router } from "@fastr/middleware-router";
 import { Controller as AiController } from "./ai/index.ts";
 import { Controller as AuthController } from "./auth/index.ts";
 import { Controller as CheckoutController } from "./checkout/index.ts";
+import { Controller as DesktopController } from "./desktop/index.ts";
 import { Controller as GameController } from "./game/index.ts";
 import { Controller as HighScoresController } from "./highscores/index.ts";
 import { Controller as OnlineController } from "./online/index.ts";
@@ -20,6 +21,7 @@ export function mainRoutes(): Middleware<any> {
         AiController,
         AuthController,
         CheckoutController,
+        DesktopController,
         HighScoresController,
         OnlineController,
         PageController,

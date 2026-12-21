@@ -19,6 +19,7 @@ function fakeBridge(
     uploadCancelled: false,
     settingsPulled: 0,
     settingsPushed: 0,
+    profileChanged: false,
   },
 ) {
   const calls: string[] = [];
@@ -84,7 +85,8 @@ test("opened from another computer, when the app is shared", () => {
 test("sign in, sync, copy settings and sign out", async () => {
   const { bridge, calls } = fakeBridge({ state: "signed-out" });
   let reloads = 0;
-  const r = render(
+  // The page as the app loads it; `reloadPage()` is what follows a reload.
+  const page = () => (
     <FakeIntlProvider>
       <DesktopAccountPage
         bridge={bridge}
@@ -92,10 +94,20 @@ test("sign in, sync, copy settings and sign out", async () => {
           reloads++;
         }}
       />
-    </FakeIntlProvider>,
+    </FakeIntlProvider>
   );
+  let r = render(page());
+  const reloadPage = () => {
+    r.unmount();
+    r = render(page());
+  };
 
   fireEvent.click(await r.findByText("Sign in to keybr.com"));
+  // Reloaded, so that the header shows the keybr.com account.
+  await waitFor(() => {
+    equal(reloads, 1);
+  });
+  reloadPage();
   await r.findByText("alice");
 
   fireEvent.click(r.getByText("Sync with keybr.com"));
@@ -103,36 +115,56 @@ test("sign in, sync, copy settings and sign out", async () => {
     "Added 3 lessons from keybr.com to the app. Uploaded 2 lessons to keybr.com.",
   );
   isNotNull(r.queryByText("Show my profile"));
+  equal(reloads, 1); // A sync that changes no profile and no setting stays.
 
   // The page reloads at once, so that the old settings it holds are never
   // saved back over the copied ones.
   fireEvent.click(r.getByText("Copy settings from keybr.com"));
   await waitFor(() => {
-    equal(reloads, 1);
+    equal(reloads, 2);
   });
+  reloadPage();
 
-  fireEvent.click(r.getByText("Sign out of keybr.com"));
+  fireEvent.click(await r.findByText("Sign out of keybr.com"));
+  // Reloaded again: the header shows the app's own profile.
+  await waitFor(() => {
+    equal(reloads, 3);
+  });
+  reloadPage();
   await r.findByText("Sign in to keybr.com");
 
-  equal(calls.join(","), "status,signIn,sync,settings,signOut");
+  // Each reload asks for the status again.
+  equal(
+    calls.join(","),
+    "status,signIn,status,sync,settings,status,signOut,status",
+  );
 
   r.unmount();
 });
 
 test("sign in with a login link from an e-mail", async () => {
   const { bridge, calls } = fakeBridge({ state: "signed-out" });
-  const r = render(
+  let reloads = 0;
+  const page = () => (
     <FakeIntlProvider>
-      <DesktopAccountPage bridge={bridge} />
-    </FakeIntlProvider>,
+      <DesktopAccountPage
+        bridge={bridge}
+        reload={() => {
+          reloads++;
+        }}
+      />
+    </FakeIntlProvider>
   );
+  const r = render(page());
 
   const input = await r.findByPlaceholderText("https://www.keybr.com/login/…");
   fireEvent.change(input, {
     target: { value: " https://www.keybr.com/login/abc " },
   });
   fireEvent.click(r.getByText("Use login link"));
-  await r.findByText("alice");
+  await waitFor(() => {
+    equal(reloads, 1); // The header shows the keybr.com account.
+  });
 
   equal(calls.join(","), "status,signIn:https://www.keybr.com/login/abc");
 
@@ -164,6 +196,7 @@ test("describe sync results", () => {
       uploadCancelled: false,
       settingsPulled: 0,
       settingsPushed: 0,
+      profileChanged: false,
     }),
     "No new lessons on keybr.com. keybr.com already has all lessons from the app.",
   );
@@ -175,6 +208,7 @@ test("describe sync results", () => {
       uploadCancelled: true,
       settingsPulled: 0,
       settingsPushed: 0,
+      profileChanged: false,
     }),
     "Added 1 lesson from keybr.com to the app. " +
       "4 lessons from the app were not uploaded; sync again to upload them.",
@@ -187,6 +221,7 @@ test("describe sync results", () => {
       uploadCancelled: false,
       settingsPulled: 2,
       settingsPushed: 1,
+      profileChanged: false,
     }),
     "No new lessons on keybr.com. Uploaded 1 lesson to keybr.com. " +
       "Took 2 settings from keybr.com. Sent 1 setting to keybr.com.",
@@ -203,6 +238,7 @@ test("a sync that takes settings from keybr.com reloads the page", async () => {
       uploadCancelled: false,
       settingsPulled: 2,
       settingsPushed: 1,
+      profileChanged: false,
     },
   );
   let reloads = 0;
@@ -218,6 +254,41 @@ test("a sync that takes settings from keybr.com reloads the page", async () => {
   );
 
   // The page holds the old settings, and would save them over the new ones.
+  fireEvent.click(await r.findByText("Sync with keybr.com"));
+  await waitFor(() => {
+    equal(reloads, 1);
+  });
+  isNull(r.queryByText("Show my profile"));
+
+  r.unmount();
+});
+
+test("a sync that makes the profile the keybr.com account's reloads the page", async () => {
+  const { bridge } = fakeBridge(
+    { state: "signed-in", name: "alice" },
+    {
+      downloaded: 0,
+      toUpload: 0,
+      uploaded: 0,
+      uploadCancelled: false,
+      settingsPulled: 0,
+      settingsPushed: 0,
+      profileChanged: true,
+    },
+  );
+  let reloads = 0;
+  const r = render(
+    <FakeIntlProvider>
+      <DesktopAccountPage
+        bridge={bridge}
+        reload={() => {
+          reloads++;
+        }}
+      />
+    </FakeIntlProvider>,
+  );
+
+  // The header of this page still shows the previous profile.
   fireEvent.click(await r.findByText("Sync with keybr.com"));
   await waitFor(() => {
     equal(reloads, 1);

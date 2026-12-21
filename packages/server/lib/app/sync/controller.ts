@@ -1,6 +1,6 @@
 import { body, controller, http, pathParam } from "@fastr/controller";
 import { Context } from "@fastr/core";
-import { BadRequestError, ForbiddenError, NotFoundError } from "@fastr/errors";
+import { BadRequestError, NotFoundError } from "@fastr/errors";
 import { injectable } from "@fastr/invert";
 import { type RouterState } from "@fastr/middleware-router";
 import { type SessionState } from "@fastr/middleware-session";
@@ -11,7 +11,7 @@ import { type Result } from "@keybr/result";
 import { formatMessage, parseMessage } from "@keybr/result-io";
 import { UserDataFactory } from "@keybr/result-userdata";
 import { type AuthState, pProfileOwner } from "../auth/index.ts";
-import { isDesktop, isLocalRequest } from "../desktop.ts";
+import { requireDesktopApp } from "../desktop/mode.ts";
 import { isServerMode } from "../online/mode.ts";
 import { OnlineSync } from "../online/sync.ts";
 import { mergeOnlineData, uploadBatches } from "./merge.ts";
@@ -76,14 +76,7 @@ export class Controller {
     ctx: Context<RouterState & AuthState>,
     @body.binary(null, { maxLength: 512 * 1048576 }) value: Buffer,
   ) {
-    if (!isDesktop()) {
-      throw new NotFoundError();
-    }
-    if (!isLocalRequest(ctx)) {
-      // Only the desktop app itself syncs, not other computers on the local
-      // network when the app is shared.
-      throw new ForbiddenError();
-    }
+    requireDesktopApp(ctx);
     const { id } = ctx.state.requireUser();
     const userData = this.userData.load(new PublicId(id!));
     let merged;

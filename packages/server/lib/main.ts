@@ -7,7 +7,7 @@ import { createSchema } from "@keybr/database";
 import { Logger } from "@keybr/logger";
 import { Game } from "@keybr/multiplayer-server";
 import Knex from "knex";
-import { isDesktop } from "./app/desktop.ts";
+import { isDesktop } from "./app/desktop/mode.ts";
 import { ApplicationModule, kGame, kMain } from "./app/index.ts";
 import { isServerMode } from "./app/online/mode.ts";
 import { ServerModule } from "./server/module.ts";
