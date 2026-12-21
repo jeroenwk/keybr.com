@@ -314,7 +314,7 @@ function MaxLockedProp(): ReactNode {
         <Description>
           <FormattedMessage
             id="settings.aiMaxLocked.description"
-            defaultMessage="How many of all the letters in a story can be letters that you have not unlocked yet. They have their own color in the text. A few percent already makes the stories much better when you have only a few letters."
+            defaultMessage="How many of all the letters in a story can be letters that you have not unlocked yet. They have their own color in the text, and they have to be typed correctly, but they are not measured. A few percent already makes the stories much better when you have only a few letters."
           />
         </Description>
       </Explainer>

@@ -10,11 +10,23 @@ import { PublicId } from "@keybr/publicid";
 import { type Result } from "@keybr/result";
 import { formatMessage, parseMessage } from "@keybr/result-io";
 import { UserDataFactory } from "@keybr/result-userdata";
+import { z } from "zod";
 import { type AuthState, pProfileOwner } from "../auth/index.ts";
+import { zod } from "../auth/zod.ts";
 import { requireDesktopApp } from "../desktop/mode.ts";
 import { isServerMode } from "../online/mode.ts";
 import { OnlineSync } from "../online/sync.ts";
+import { KeyResetsDatabase } from "./keyresets.ts";
 import { mergeOnlineData, uploadBatches } from "./merge.ts";
+
+const TReset = z.object({
+  family: z.string().regex(/^[a-z0-9-]{1,32}$/),
+  codePoint: z.number().int().min(1).max(0x10ffff),
+});
+type TReset = z.infer<typeof TReset>;
+const PReset = zod(TReset, () => {
+  throw new BadRequestError("Invalid letter");
+});
 
 @injectable()
 @controller()
@@ -23,6 +35,7 @@ export class Controller {
     readonly highScores: HighScoresFactory,
     readonly userData: UserDataFactory,
     readonly online: OnlineSync,
+    readonly keyResets: KeyResetsDatabase,
   ) {}
 
   @http.GET("/_/sync/data/{id:[a-zA-Z0-9]+}")
@@ -105,7 +118,33 @@ export class Controller {
   async deleteData(ctx: Context<RouterState & AuthState>) {
     const { id } = ctx.state.requireUser();
     await this.userData.load(new PublicId(id!)).delete();
+    // Without lessons, there is nothing to reset.
+    await this.keyResets.clear(id!);
     ctx.response.status = 204;
+  }
+
+  /** When the statistics of letters were reset, see `KeyResets`. */
+  @http.GET("/_/sync/key-resets")
+  async getKeyResets(ctx: Context<RouterState & AuthState>) {
+    const { id } = ctx.state.requireUser();
+    ctx.response.body = { resets: await this.keyResets.get(id!) };
+    ctx.response.headers.set("Cache-Control", "private, no-cache");
+  }
+
+  /**
+   * Resets the statistics of a letter of a keyboard layout family: lessons
+   * typed before now no longer count for it.
+   */
+  @http.POST("/_/sync/key-resets")
+  async postKeyReset(
+    ctx: Context<RouterState & AuthState>,
+    @body.json(PReset, { maxLength: 4096 })
+    { family, codePoint }: TReset,
+  ) {
+    const { id } = ctx.state.requireUser();
+    ctx.response.body = {
+      resets: await this.keyResets.reset(id!, family, codePoint),
+    };
   }
 }
 

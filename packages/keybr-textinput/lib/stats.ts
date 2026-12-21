@@ -10,14 +10,33 @@ export type Stats = {
   readonly histogram: Histogram;
 };
 
-export function makeStats(steps: readonly Step[]): Stats {
-  if (steps.length >= 2) {
-    const { timeStamp: startedAt } = steps.at(0)!;
-    const { timeStamp: endedAt } = steps.at(-1)!;
-    const { length } = steps;
-    const time = Math.round(endedAt - startedAt);
+/**
+ * Statistics of the typed text.
+ *
+ * `isMeasured` tells which steps count, by their index. The others (locked
+ * letters) give no length, no errors and no samples, and the time spent on
+ * them is left out of the total time.
+ */
+export function makeStats(
+  steps: readonly Step[],
+  isMeasured: (index: number) => boolean = () => true,
+): Stats {
+  const measured: Step[] = [];
+  const unmeasured: Step[] = [];
+  steps.forEach((step, index) => {
+    (isMeasured(index) ? measured : unmeasured).push(step);
+  });
+  if (measured.length >= 2) {
+    const { timeStamp: startedAt } = measured.at(0)!;
+    const { timeStamp: endedAt } = measured.at(-1)!;
+    const { length } = measured;
+    const time = Math.max(
+      Math.round(endedAt - startedAt) -
+        totalTime(unmeasured, startedAt, endedAt),
+      0,
+    );
     const speed = computeSpeed(length, time);
-    const errors = countErrors(steps);
+    const errors = countErrors(measured);
     const accuracy = (length - errors) / length;
     return {
       time,
@@ -25,7 +44,7 @@ export function makeStats(steps: readonly Step[]): Stats {
       length,
       errors,
       accuracy,
-      histogram: Histogram.from(steps.slice(1)), // The trigger step is ignored.
+      histogram: Histogram.from(measured.slice(1)), // The trigger step is ignored.
     };
   } else {
     return {
@@ -37,6 +56,21 @@ export function makeStats(steps: readonly Step[]): Stats {
       histogram: Histogram.empty,
     };
   }
+}
+
+/** The time spent on the steps typed between `startedAt` and `endedAt`. */
+function totalTime(
+  steps: readonly Step[],
+  startedAt: number,
+  endedAt: number,
+): number {
+  let time = 0;
+  for (const step of steps) {
+    if (step.timeStamp > startedAt && step.timeStamp <= endedAt) {
+      time += step.timeToType;
+    }
+  }
+  return time;
 }
 
 export function countErrors(steps: readonly Step[]): number {

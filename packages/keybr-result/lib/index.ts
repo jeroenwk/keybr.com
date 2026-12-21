@@ -4,6 +4,7 @@ export * from "./dailystats.ts";
 export * from "./errors.ts";
 export * from "./fake.tsx";
 export * from "./group.ts";
+export * from "./keyresets.ts";
 export * from "./keystats.ts";
 export * from "./localdate.ts";
 export * from "./recover.ts";

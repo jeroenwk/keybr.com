@@ -1,6 +1,7 @@
 import { type LoadingEventListener } from "@keybr/lang";
 import { type Lesson, MutableDailyGoal } from "@keybr/lesson";
 import {
+  type KeyResets,
   MutableKeyStatsMap,
   MutableStreakList,
   MutableSummaryStats,
@@ -26,11 +27,12 @@ export class Progress {
   readonly #dailyGoal: MutableDailyGoal;
   readonly #events: LessonEventSource;
 
-  constructor(settings: Settings, lesson: Lesson) {
+  constructor(settings: Settings, lesson: Lesson, keyResets: KeyResets = {}) {
     this.#settings = settings;
     this.#lesson = lesson;
     this.#results = [];
-    this.#keyStatsMap = new MutableKeyStatsMap(this.#lesson.letters);
+    // Lessons typed before a letter was reset do not count for it.
+    this.#keyStatsMap = new MutableKeyStatsMap(this.#lesson.letters, keyResets);
     this.#summaryStats = new MutableSummaryStats();
     this.#streakList = new MutableStreakList();
     this.#dailyGoal = new MutableDailyGoal(this.#settings);

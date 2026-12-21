@@ -113,11 +113,13 @@ export class LessonState {
   }
 
   #makeResult(timeStamp = Date.now()) {
+    const { textInput } = this;
     return Result.fromStats(
       this.settings.get(keyboardProps.layout),
       this.settings.get(lessonProps.type).textType,
       timeStamp,
-      makeStats(this.textInput.steps),
+      // Locked letters are typed, but not measured.
+      makeStats(textInput.steps, (index) => textInput.isMeasured(index)),
     );
   }
 }

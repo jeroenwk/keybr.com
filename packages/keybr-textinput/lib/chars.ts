@@ -4,6 +4,12 @@ export type StyledText = string | StyledTextSpan | readonly StyledText[];
 
 export type StyledTextSpan = { readonly text: string; readonly cls: string };
 
+/**
+ * The style class of a letter which is not unlocked yet. It has to be typed
+ * correctly, but typing it is not measured (see `TextInput.isMeasured()`).
+ */
+export const lockedClass = "locked";
+
 export const enum Attr {
   Normal = 0,
   Hit = 1,

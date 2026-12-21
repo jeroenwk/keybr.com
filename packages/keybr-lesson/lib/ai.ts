@@ -3,7 +3,7 @@ import { filterText, type Keyboard } from "@keybr/keyboard";
 import { type PhoneticModel } from "@keybr/phonetic-model";
 import { randomSample, type RNGStream } from "@keybr/rand";
 import { type Settings } from "@keybr/settings";
-import { type StyledText } from "@keybr/textinput";
+import { lockedClass, type StyledText } from "@keybr/textinput";
 import { filterWordList } from "./dictionary.ts";
 import { GuidedLesson } from "./guided.ts";
 import { type LessonKey, type LessonKeys } from "./key.ts";
@@ -219,7 +219,7 @@ export class AiLesson extends GuidedLesson {
       }
     }
     return spans.map(({ text, locked }) =>
-      locked ? { text, cls: "locked" } : text,
+      locked ? { text, cls: lockedClass } : text,
     );
   }
 

@@ -50,6 +50,20 @@ export class DataDir {
   }
 
   /**
+   * Returns the full path to a file with the resets of the letter statistics
+   * of the given user id.
+   */
+  userKeyResetsFile(userId: number): string {
+    const s = String(userId).padStart(9, "0");
+    return this.dataPath(
+      "user_key_resets", //
+      s.substring(0, 3),
+      s.substring(3, 6),
+      s,
+    );
+  }
+
+  /**
    * Returns the full path to a user stats file for the given user id.
    */
   userStatsFile(userId: number): string {

@@ -1,7 +1,7 @@
 import { type AiLesson, Lesson } from "@keybr/lesson";
 import { writeStory } from "@keybr/lesson-loader";
 import { CurrentKeyRow, KeySetRow } from "@keybr/lesson-ui";
-import { makeKeyStatsMap, useResults } from "@keybr/result";
+import { makeKeyStatsMap, useKeyResets, useResults } from "@keybr/result";
 import { useSettings } from "@keybr/settings";
 import {
   TextInput,
@@ -30,6 +30,7 @@ export function AiStoryPreview({
   const { formatMessage } = useIntl();
   const { settings } = useSettings();
   const { results } = useResults();
+  const { keyResets } = useKeyResets();
   const [state, setState] = useState<State>({ type: "none" });
   const controllerRef = useRef<AbortController | null>(null);
   useEffect(
@@ -40,10 +41,10 @@ export function AiStoryPreview({
   );
   const { lessonKeys, unlocked, needed } = useMemo(() => {
     const lessonKeys = lesson.update(
-      makeKeyStatsMap(lesson.letters, lesson.filter(results)),
+      makeKeyStatsMap(lesson.letters, lesson.filter(results), keyResets),
     );
     return { lessonKeys, ...lesson.countLetters(lessonKeys) };
-  }, [lesson, results]);
+  }, [lesson, results, keyResets]);
 
   const handleClick = () => {
     const controller = (controllerRef.current = new AbortController());

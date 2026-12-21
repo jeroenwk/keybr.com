@@ -66,3 +66,46 @@ test("compute accuracy", () => {
     1,
   );
 });
+
+test("compute stats without the steps which are not measured", () => {
+  const steps = [
+    { timeStamp: 100, codePoint: X, timeToType: 900, typo: false }, // Trigger is ignored.
+    { timeStamp: 200, codePoint: A, timeToType: 100, typo: false },
+    { timeStamp: 1500, codePoint: B, timeToType: 1300, typo: true }, // Not measured.
+    { timeStamp: 1600, codePoint: C, timeToType: 100, typo: false },
+    { timeStamp: 1700, codePoint: Space, timeToType: 100, typo: true },
+  ];
+
+  // No length, no errors, no samples, and no time for the step at index 2.
+  deepEqual(
+    makeStats(steps, (index) => index !== 2),
+    {
+      time: 300, // 1700 - 100 - 1300
+      speed: 800,
+      length: 4,
+      errors: 1,
+      accuracy: 0.75,
+      histogram: new Histogram([
+        { codePoint: Space, hitCount: 1, missCount: 1, timeToType: 0 },
+        { codePoint: A, hitCount: 1, missCount: 0, timeToType: 100 },
+        { codePoint: C, hitCount: 1, missCount: 0, timeToType: 100 },
+      ]),
+    },
+  );
+
+  // Time spent outside of the measured steps was not in the total anyway.
+  equal(makeStats(steps, (index) => index > 0).time, 1500);
+
+  // Nothing left to measure.
+  deepEqual(
+    makeStats(steps, () => false),
+    {
+      time: 0,
+      speed: 0,
+      length: 0,
+      errors: 0,
+      accuracy: 0,
+      histogram: new Histogram([]),
+    },
+  );
+});

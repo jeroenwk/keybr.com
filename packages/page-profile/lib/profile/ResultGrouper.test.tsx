@@ -5,12 +5,15 @@ import { FakePhoneticModel } from "@keybr/phonetic-model";
 import { PhoneticModelLoader } from "@keybr/phonetic-model-loader";
 import {
   FakeResultContext,
+  type KeyResets,
+  KeyResetsContext,
   type KeyStatsMap,
   ResultFaker,
   useResults,
 } from "@keybr/result";
 import { FakeSettingsContext, Settings } from "@keybr/settings";
 import { fireEvent, render } from "@testing-library/react";
+import { type ReactNode, useContext } from "react";
 import { equal } from "rich-assert";
 import { ResultGrouper } from "./ResultGrouper.tsx";
 
@@ -102,6 +105,63 @@ test("select text type", async () => {
   r.unmount();
 });
 
+test("the statistics of a reset letter start over", async () => {
+  PhoneticModelLoader.loader = FakePhoneticModel.loader;
+
+  const page = (keyResets?: KeyResets) => (
+    <FakeIntlProvider>
+      <FakeSettingsContext
+        initialSettings={new Settings().set(keyboardProps.layout, Layout.EN_US)}
+      >
+        <FakeResultContext
+          initialResults={[faker.nextResult({ layout: Layout.EN_US })]}
+        >
+          <Resets keyResets={keyResets}>
+            <ResultGrouper>
+              {(keyStatsMap) => <TestChild keyStatsMap={keyStatsMap} />}
+            </ResultGrouper>
+          </Resets>
+        </FakeResultContext>
+      </FakeSettingsContext>
+    </FakeIntlProvider>
+  );
+
+  // Every letter has its samples.
+  const all = render(page());
+  equal((await all.findByTitle("samples")).textContent, "ABCDEFGHIJ");
+  all.unmount();
+
+  // The first letter was reset after all lessons.
+  const reset = render(
+    page({
+      [Layout.EN_US.family]: {
+        [FakePhoneticModel.letters[0].codePoint]: Infinity,
+      },
+    }),
+  );
+  equal((await reset.findByTitle("samples")).textContent, "BCDEFGHIJ");
+
+  reset.unmount();
+});
+
+/** Gives the resets to the page, or the ones it already has. */
+function Resets({
+  keyResets,
+  children,
+}: {
+  readonly keyResets?: KeyResets;
+  readonly children: ReactNode;
+}) {
+  const value = useContext(KeyResetsContext);
+  return keyResets == null ? (
+    children
+  ) : (
+    <KeyResetsContext.Provider value={{ ...value, keyResets }}>
+      {children}
+    </KeyResetsContext.Provider>
+  );
+}
+
 function TestChild({ keyStatsMap }: { keyStatsMap: KeyStatsMap }) {
   const { layout } = useKeyboard();
   const { clearResults } = useResults();
@@ -109,6 +169,12 @@ function TestChild({ keyStatsMap }: { keyStatsMap: KeyStatsMap }) {
     <div>
       <div title="layout">{layout.id}</div>
       <div title="alphabet">{keyStatsMap.letters.map(String).join("")}</div>
+      <div title="samples">
+        {[...keyStatsMap]
+          .filter(({ samples }) => samples.length > 0)
+          .map(({ letter }) => letter.label)
+          .join("")}
+      </div>
       <button
         title="clear"
         onClick={() => {

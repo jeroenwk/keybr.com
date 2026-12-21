@@ -92,7 +92,7 @@ function useLessonState(
       progress,
       (result, textInput) => {
         setKey(key + 1);
-        lastLessonRef.current = makeLastLesson(result, textInput.steps);
+        lastLessonRef.current = makeLastLesson(result, textInput.measuredSteps);
         onResultRef.current(result);
       },
       chronometer,

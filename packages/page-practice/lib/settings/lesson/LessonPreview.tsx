@@ -1,7 +1,7 @@
 import { type Lesson } from "@keybr/lesson";
 import { CurrentKeyRow, KeySetRow } from "@keybr/lesson-ui";
 import { LCG } from "@keybr/rand";
-import { makeKeyStatsMap, useResults } from "@keybr/result";
+import { makeKeyStatsMap, useKeyResets, useResults } from "@keybr/result";
 import { useSettings } from "@keybr/settings";
 import {
   TextInput,
@@ -22,16 +22,17 @@ export function LessonPreview({
   const { formatMessage } = useIntl();
   const { settings } = useSettings();
   const { results } = useResults();
+  const { keyResets } = useKeyResets();
   const { lessonKeys, textInput } = useMemo(() => {
     const lessonKeys = lesson.update(
-      makeKeyStatsMap(lesson.letters, lesson.filter(results)),
+      makeKeyStatsMap(lesson.letters, lesson.filter(results), keyResets),
     );
     const textInput = new TextInput(
       lesson.generate(lessonKeys, LCG(123)),
       toTextInputSettings(settings),
     );
     return { lessonKeys, textInput };
-  }, [settings, lesson, results]);
+  }, [settings, lesson, results, keyResets]);
   return (
     <FieldSet
       legend={formatMessage({

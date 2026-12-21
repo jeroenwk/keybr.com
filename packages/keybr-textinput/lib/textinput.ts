@@ -5,6 +5,7 @@ import {
   type Char,
   flattenStyledText,
   type LineList,
+  lockedClass,
   splitStyledText,
   type StyledText,
 } from "./chars.ts";
@@ -83,6 +84,19 @@ export class TextInput {
     return this.#steps;
   }
 
+  /**
+   * Whether the step at `index` counts for the statistics. A locked letter
+   * (see `lockedClass`) has to be typed correctly, but is not measured.
+   */
+  isMeasured(index: number): boolean {
+    return this.#chars[index]?.cls !== lockedClass;
+  }
+
+  /** The steps which count for the statistics, see `isMeasured()`. */
+  get measuredSteps(): readonly Step[] {
+    return this.#steps.filter((_, index) => this.isMeasured(index));
+  }
+
   get chars(): readonly Char[] {
     return this.#output.chars;
   }
@@ -103,10 +117,7 @@ export class TextInput {
   }: {
     readonly timeStamp: number;
     readonly inputType:
-      | "appendChar"
-      | "appendLineBreak"
-      | "clearChar"
-      | "clearWord";
+      "appendChar" | "appendLineBreak" | "clearChar" | "clearWord";
     readonly codePoint: CodePoint;
     readonly timeToType: number;
   }): Feedback {
