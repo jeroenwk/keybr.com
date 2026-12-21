@@ -13,8 +13,10 @@ root/lib/
 
 .claude/
 .codex/
+.zcode/
 
 # Other
+.DS_Store
 node_modules/
 build/
 out/
