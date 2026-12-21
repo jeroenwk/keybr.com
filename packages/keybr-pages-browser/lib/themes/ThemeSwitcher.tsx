@@ -27,15 +27,19 @@ export function ThemeSwitcher() {
   return (
     <div className={styles.root}>
       {design && (
-        <Dialog
-          onClose={() => {
-            setDesign(false);
-          }}
-        >
-          <Suspense>
-            <LazyThemeDesigner />
-          </Suspense>
-        </Dialog>
+        // The designer has inputs of its own: clicks inside it move the focus
+        // as usual. They are not clicks on the header (see MenuItem in NavMenu).
+        <span onMouseDown={(event) => event.stopPropagation()}>
+          <Dialog
+            onClose={() => {
+              setDesign(false);
+            }}
+          >
+            <Suspense>
+              <LazyThemeDesigner />
+            </Suspense>
+          </Dialog>
+        </span>
       )}
       <Popover
         open={open === "color"}

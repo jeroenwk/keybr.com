@@ -78,19 +78,58 @@ export function TextArea({
       setElementCursor(element, "default");
     }
   });
+  // "Click or press Enter to activate..." appears only when the typing area
+  // stays unfocused for a moment after the mouse button is released. Pressing a
+  // button takes the focus away on mouse down, and its click often gives the
+  // focus right back: the message must not flash in between.
+  const [inactive, setInactive] = useState(true);
+  const focused = useRef(false);
+  const pressed = useRef(false);
+  const inactiveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearInactiveTimer = useCallback((): void => {
+    if (inactiveTimer.current != null) {
+      clearTimeout(inactiveTimer.current);
+      inactiveTimer.current = null;
+    }
+  }, []);
+  const showInactiveLater = useCallback((): void => {
+    clearInactiveTimer();
+    inactiveTimer.current = setTimeout(() => {
+      inactiveTimer.current = null;
+      setInactive(true);
+    }, 300);
+  }, [clearInactiveTimer]);
+  useEffect(() => clearInactiveTimer, [clearInactiveTimer]);
+  useWindowEvent("mousedown", () => {
+    pressed.current = true;
+  });
+  useWindowEvent("mouseup", () => {
+    pressed.current = false;
+    if (!focused.current) {
+      showInactiveLater();
+    }
+  });
   useHotkeys({
     ["Enter"]: () => {
       innerRef.current?.focus();
     },
   });
   const handleFocus = useCallback(() => {
+    focused.current = true;
     setFocus(true);
+    clearInactiveTimer();
+    setInactive(false);
     onFocus?.();
-  }, [onFocus]);
+  }, [onFocus, clearInactiveTimer]);
   const handleBlur = useCallback(() => {
+    focused.current = false;
     setFocus(false);
+    // While the mouse button is still down, wait for it to be released.
+    if (!pressed.current) {
+      showInactiveLater();
+    }
     onBlur?.();
-  }, [onBlur]);
+  }, [onBlur, showInactiveLater]);
   const handleClick = (event: BaseSyntheticEvent): void => {
     innerRef.current?.focus();
     event.preventDefault();
@@ -124,7 +163,7 @@ export function TextArea({
           </div>
         </div>
       )}
-      {demo || focus || (
+      {demo || !inactive || (
         <div className={styles.messageArea}>
           <div className={styles.messageText}>
             <FormattedMessage

@@ -7,7 +7,7 @@ import {
 } from "@keybr/pages-shared";
 import { Icon } from "@keybr/widget";
 import { clsx } from "clsx";
-import { type ReactNode } from "react";
+import { type ReactNode, type SyntheticEvent } from "react";
 import { useIntl } from "react-intl";
 import { NavLink } from "react-router";
 import * as styles from "./NavMenu.module.less";
@@ -62,7 +62,21 @@ export function NavMenu({ currentPath }: { readonly currentPath: string }) {
 }
 
 function MenuItem({ children }: { readonly children: ReactNode }) {
-  return <div className={styles.item}>{children}</div>;
+  return (
+    <div className={styles.item} onMouseDown={keepTypingFocus}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Clicking something in the header with the mouse must not take the keyboard
+ * focus away from the typing area: that would stop the typing and show "Click
+ * or press Enter to activate...". With the keyboard, the focus moves to the
+ * header as usual.
+ */
+function keepTypingFocus(event: SyntheticEvent): void {
+  event.preventDefault();
 }
 
 function AccountLink({ user }: { readonly user: AnyUser }) {
